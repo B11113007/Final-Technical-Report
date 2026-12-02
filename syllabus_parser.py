@@ -84,6 +84,33 @@ TYPOLOGY_DISPLAY_NAMES: Dict[str, str] = {
     "I": "危險物品儲藏場所",
 }
 
+TYPOLOGY_ENGLISH_LABELS: Dict[str, str] = {
+    "A1": "A-1 · Assembly & Performing Arts",
+    "A2": "A-2 · Transportation Terminals",
+    "B1": "B-1 · Entertainment & Nightlife",
+    "B2": "B-2 · Department Stores & Retail Markets",
+    "B3": "B-3 · Dining & Food Service",
+    "B4": "B-4 · Hotels & Lodging",
+    "C1": "C-1 · Special Industrial & Heavy Plants",
+    "C2": "C-2 · General Factories, Labs & Workshops",
+    "D1": "D-1 · Sports, Fitness & Recreation",
+    "D2": "D-2 · Museums, Libraries & Exhibition Halls",
+    "D3": "D-3 · Elementary Schools",
+    "D4": "D-4 · Secondary Schools & Universities",
+    "D5": "D-5 · Cram Schools & Training Centers",
+    "E": "E · Religious & Memorial Facilities",
+    "F1": "F-1 · Hospitals & Medical Care",
+    "F2": "F-2 · Social Welfare & Special Education",
+    "F3": "F-3 · Kindergartens & Childcare",
+    "F4": "F-4 · Rehabilitation & Correctional Facilities",
+    "G1": "G-1 · Financial & Banking Institutions",
+    "G2": "G-2 · Offices & Administrative Buildings",
+    "G3": "G-3 · Community Services, Clinics & Shops",
+    "H1": "H-1 · Dormitories & Senior Care Housing",
+    "H2": "H-2 · Residential & Multi-Family Housing",
+    "I": "I · Hazardous Materials Storage & Plants",
+}
+
 
 def extract_text_and_heading_from_pdf_bytes(pdf_bytes: bytes) -> Tuple[str, Optional[str]]:
     """Extract NFKC-normalized text and the largest-font heading on page 1."""

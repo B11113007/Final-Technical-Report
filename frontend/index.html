@@ -99,30 +99,30 @@
 
     // Built-in schema fallback for Taiwan 24 official building use groups (live loaded via GET /api/typologies)
     const FALLBACK_TYPOLOGIES = [
-      { code: "A1", label: "A-1 戲院、電影院、演藝廳、集會堂、體育館" },
-      { code: "A2", label: "A-2 車站、候船室、航空站" },
-      { code: "B1", label: "B-1 歌廳、舞廳、夜總會、視聽歌唱" },
-      { code: "B2", label: "B-2 商場、百貨公司、量販店、零售市場" },
-      { code: "B3", label: "B-3 餐廳、飲食店、咖啡廳" },
-      { code: "B4", label: "B-4 旅館、觀光旅館、青年旅舍" },
-      { code: "C1", label: "C-1 特殊廠房、重工業倉庫" },
-      { code: "C2", label: "C-2 一般工廠、作業廠房、創客工坊" },
-      { code: "D1", label: "D-1 健身房、游泳池、保齡球館、運動場所" },
-      { code: "D2", label: "D-2 博物館、美術館、圖書館、展示場、會議廳" },
-      { code: "D3", label: "D-3 國小、幼兒教保中心" },
-      { code: "D4", label: "D-4 中學、大專院校、教學大樓、研究教育設施" },
-      { code: "D5", label: "D-5 補習班、才藝教室" },
-      { code: "E", label: "E 宗教設施（教堂、寺廟、宗祠）" },
-      { code: "F1", label: "F-1 醫院、療養院、醫療照護機構" },
-      { code: "F2", label: "F-2 身心障礙福利機構" },
-      { code: "F3", label: "F-3 兒童及少年福利機構、托嬰中心" },
-      { code: "F4", label: "F-4 精神復健或矯正機關" },
-      { code: "G1", label: "G-1 金融證券交易場所" },
-      { code: "G2", label: "G-2 辦公室、政府機關、事務所" },
-      { code: "G3", label: "G-3 店鋪、一般零售、診所" },
-      { code: "H1", label: "H-1 宿舍、安養機構、老人福利住宅" },
-      { code: "H2", label: "H-2 住宅、集合住宅、共生公寓" },
-      { code: "I", label: "I 危險物品儲藏或製造場所" }
+      { code: "A1", label: "A-1 · Assembly & Performing Arts" },
+      { code: "A2", label: "A-2 · Transportation Terminals" },
+      { code: "B1", label: "B-1 · Entertainment & Nightlife" },
+      { code: "B2", label: "B-2 · Department Stores & Retail Markets" },
+      { code: "B3", label: "B-3 · Dining & Food Service" },
+      { code: "B4", label: "B-4 · Hotels & Lodging" },
+      { code: "C1", label: "C-1 · Special Industrial & Heavy Plants" },
+      { code: "C2", label: "C-2 · General Factories, Labs & Workshops" },
+      { code: "D1", label: "D-1 · Sports, Fitness & Recreation" },
+      { code: "D2", label: "D-2 · Museums, Libraries & Exhibition Halls" },
+      { code: "D3", label: "D-3 · Elementary Schools" },
+      { code: "D4", label: "D-4 · Secondary Schools & Universities" },
+      { code: "D5", label: "D-5 · Cram Schools & Training Centers" },
+      { code: "E", label: "E · Religious & Memorial Facilities" },
+      { code: "F1", label: "F-1 · Hospitals & Medical Care" },
+      { code: "F2", label: "F-2 · Social Welfare & Special Education" },
+      { code: "F3", label: "F-3 · Kindergartens & Childcare" },
+      { code: "F4", label: "F-4 · Rehabilitation & Correctional Facilities" },
+      { code: "G1", label: "G-1 · Financial & Banking Institutions" },
+      { code: "G2", label: "G-2 · Offices & Administrative Buildings" },
+      { code: "G3", label: "G-3 · Community Services, Clinics & Shops" },
+      { code: "H1", label: "H-1 · Dormitories & Senior Care Housing" },
+      { code: "H2", label: "H-2 · Residential & Multi-Family Housing" },
+      { code: "I", label: "I · Hazardous Materials Storage & Plants" }
     ];
 
     const STRUCTURAL_MATERIALS = [
@@ -1076,6 +1076,7 @@
                           Primary Building Use Group
                         </label>
                         <select
+                          translate="no"
                           value={profile.typology_primary}
                           onChange={(e) => setProfile({ ...profile, typology_primary: e.target.value })}
                           className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white"
@@ -1090,6 +1091,7 @@
                           Secondary Use Group (Optional)
                         </label>
                         <select
+                          translate="no"
                           value={profile.typology_secondary || ""}
                           onChange={(e) => setProfile({ ...profile, typology_secondary: e.target.value })}
                           className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white"

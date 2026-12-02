@@ -25,7 +25,7 @@ from schemas import (
     ProjectUpdateRequest,
     SyllabusParseResponse,
 )
-from syllabus_parser import TYPOLOGY_DISPLAY_NAMES, parse_syllabus_pdf
+from syllabus_parser import TYPOLOGY_DISPLAY_NAMES, TYPOLOGY_ENGLISH_LABELS, parse_syllabus_pdf
 
 Base.metadata.create_all(bind=db_engine)
 ensure_project_columns()
@@ -173,7 +173,7 @@ def list_typologies():
         "country": "TW",
         "typologies": [
             {"code": code, "label": label}
-            for code, label in TYPOLOGY_DISPLAY_NAMES.items()
+            for code, label in TYPOLOGY_ENGLISH_LABELS.items()
         ],
     }
 
