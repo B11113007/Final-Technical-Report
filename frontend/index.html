@@ -1,0 +1,1955 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StudioQuest — Architectural Code Micro-Learning</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+</head>
+<body class="bg-slate-950 text-slate-100 antialiased selection:bg-indigo-500 selection:text-white">
+  <div id="root"></div>
+
+  <script type="text/babel">
+    const { useState, useEffect, useCallback } = React;
+
+    const API_BASE =
+      window.location.protocol === "file:"
+        ? "http://127.0.0.1:8001"
+        : window.location.origin;
+    const SAVED_STORAGE_KEY = "studioquest_saved_questions";
+    const PROJECT_STORAGE_KEY = "studioquest_project_id";
+    const STREAK_STORAGE_KEY = "studioquest_streak_state";
+    const XP_STORAGE_KEY = "studioquest_xp";
+
+    function getLocalDateStr(offsetDays = 0) {
+      const d = new Date();
+      d.setDate(d.getDate() + offsetDays);
+      const y = d.getFullYear();
+      const m = String(d.getMonth() + 1).padStart(2, "0");
+      const day = String(d.getDate()).padStart(2, "0");
+      return `${y}-${m}-${day}`;
+    }
+
+    const STUDIO_STAGE_GUIDE = [
+      { code: "S1_Site", label: "Site & Code" },
+      { code: "S2_Grid", label: "Grid & Structure" },
+      { code: "S3_Plan", label: "Plans & Egress" },
+      { code: "S4_Detail", label: "Facade & Detail" }
+    ];
+
+    function computeDayInWeek(startDateStr) {
+      const todayStr = getLocalDateStr(0);
+      const parseMidnight = (s) => {
+        if (!s || typeof s !== "string") return null;
+        const parts = s.split("-").map(Number);
+        if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return null;
+        return new Date(parts[0], parts[1] - 1, parts[2]);
+      };
+      const todayDt = parseMidnight(todayStr);
+      const startDt = parseMidnight(startDateStr) || todayDt;
+      const elapsedDays = Math.max(0, Math.floor((todayDt.getTime() - startDt.getTime()) / 86400000));
+      return (elapsedDays % 7) + 1;
+    }
+
+    function loadStreakState() {
+      try {
+        const raw = localStorage.getItem(STREAK_STORAGE_KEY);
+        if (!raw) return { count: 0, last_completed_date: null };
+        const parsed = JSON.parse(raw);
+        const today = getLocalDateStr(0);
+        const yesterday = getLocalDateStr(-1);
+        const lastDate = parsed?.last_completed_date || null;
+        if (lastDate === today || lastDate === yesterday) {
+          return { count: Math.max(0, Number(parsed.count) || 0), last_completed_date: lastDate };
+        }
+        return { count: 0, last_completed_date: lastDate };
+      } catch (e) {
+        return { count: 0, last_completed_date: null };
+      }
+    }
+
+    function completeDailyStreak(prev) {
+      const today = getLocalDateStr(0);
+      const yesterday = getLocalDateStr(-1);
+      if (prev.last_completed_date === today) {
+        return { next: prev, incremented: false };
+      }
+      if (prev.last_completed_date === yesterday) {
+        return {
+          next: { count: (Number(prev.count) || 0) + 1, last_completed_date: today },
+          incremented: true
+        };
+      }
+      return { next: { count: 1, last_completed_date: today }, incremented: true };
+    }
+
+    function loadSavedXp() {
+      try {
+        const raw = localStorage.getItem(XP_STORAGE_KEY);
+        if (raw === null) return 0;
+        const val = Number(raw);
+        return Number.isFinite(val) && val >= 0 ? val : 0;
+      } catch (e) {
+        return 0;
+      }
+    }
+
+    // Built-in schema fallback for Taiwan 24 official building use groups (live loaded via GET /api/typologies)
+    const FALLBACK_TYPOLOGIES = [
+      { code: "A1", label: "A-1 戲院、電影院、演藝廳、集會堂、體育館" },
+      { code: "A2", label: "A-2 車站、候船室、航空站" },
+      { code: "B1", label: "B-1 歌廳、舞廳、夜總會、視聽歌唱" },
+      { code: "B2", label: "B-2 商場、百貨公司、量販店、零售市場" },
+      { code: "B3", label: "B-3 餐廳、飲食店、咖啡廳" },
+      { code: "B4", label: "B-4 旅館、觀光旅館、青年旅舍" },
+      { code: "C1", label: "C-1 特殊廠房、重工業倉庫" },
+      { code: "C2", label: "C-2 一般工廠、作業廠房、創客工坊" },
+      { code: "D1", label: "D-1 健身房、游泳池、保齡球館、運動場所" },
+      { code: "D2", label: "D-2 博物館、美術館、圖書館、展示場、會議廳" },
+      { code: "D3", label: "D-3 國小、幼兒教保中心" },
+      { code: "D4", label: "D-4 中學、大專院校、教學大樓、研究教育設施" },
+      { code: "D5", label: "D-5 補習班、才藝教室" },
+      { code: "E", label: "E 宗教設施（教堂、寺廟、宗祠）" },
+      { code: "F1", label: "F-1 醫院、療養院、醫療照護機構" },
+      { code: "F2", label: "F-2 身心障礙福利機構" },
+      { code: "F3", label: "F-3 兒童及少年福利機構、托嬰中心" },
+      { code: "F4", label: "F-4 精神復健或矯正機關" },
+      { code: "G1", label: "G-1 金融證券交易場所" },
+      { code: "G2", label: "G-2 辦公室、政府機關、事務所" },
+      { code: "G3", label: "G-3 店鋪、一般零售、診所" },
+      { code: "H1", label: "H-1 宿舍、安養機構、老人福利住宅" },
+      { code: "H2", label: "H-2 住宅、集合住宅、共生公寓" },
+      { code: "I", label: "I 危險物品儲藏或製造場所" }
+    ];
+
+    const STRUCTURAL_MATERIALS = [
+      { code: "RC", label: "Reinforced Concrete" },
+      { code: "Steel", label: "Steel Frame" },
+      { code: "Wood", label: "Timber / Wood" },
+      { code: "SRC", label: "Steel-RC Composite" },
+      { code: "ALL", label: "Any / Undecided" }
+    ];
+
+    // Exact 5 backend feature flag IDs (preserved silently in state for API compatibility)
+    const FEATURE_FLAG_IDS = [
+      "has_mezzanine",
+      "has_basement_parking",
+      "has_atrium",
+      "has_mep_plant_rooms",
+      "requires_barrier_free_units"
+    ];
+
+    function getPhaseFromWeek(week, totalWeeks = 8) {
+      const phases = ["S1_Site", "S2_Grid", "S3_Plan", "S4_Detail"];
+      const clampedTotal = Math.max(1, Number(totalWeeks) || 8);
+      const clampedWeek = Math.min(Math.max(1, Number(week) || 1), clampedTotal);
+      const idx = Math.min(3, Math.floor(((clampedWeek - 1) * 4) / clampedTotal));
+      return phases[idx];
+    }
+
+    // Safe options reader: prefers backend options_list, falls back to array or Object.values(options)
+    function getOptionList(q) {
+      if (!q) return [];
+      if (Array.isArray(q.options_list) && q.options_list.length > 0) return q.options_list;
+      if (Array.isArray(q.options)) return q.options;
+      if (q.options && typeof q.options === "object") {
+        return ["A", "B", "C", "D"].filter((k) => k in q.options).map((k) => q.options[k]);
+      }
+      return [];
+    }
+
+    function getQuestionTip(q, isCorrect) {
+      if (!q) return "";
+      if (isCorrect) {
+        return q.design_tip_correct || (q.design_tip ? `Pro Tip: ${q.design_tip}` : "Correct! Keep this standard in mind when detailing your studio drawings.");
+      }
+      return q.design_tip_error || (q.design_tip ? `Jury Trap: ${q.design_tip}` : "Review the relevant building code and construction details for this topic.");
+    }
+
+    function getOrCreateUserId() {
+      try {
+        const key = "studioquest_user_id";
+        let uid = localStorage.getItem(key);
+        if (!uid) {
+          uid = "stu_" + Math.random().toString(36).slice(2, 10);
+          localStorage.setItem(key, uid);
+        }
+        return uid;
+      } catch (e) {
+        return "stu_local_demo";
+      }
+    }
+
+    function loadSavedQuestions() {
+      try {
+        const raw = localStorage.getItem(SAVED_STORAGE_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        return Array.isArray(parsed) ? parsed : [];
+      } catch (e) {
+        return [];
+      }
+    }
+
+    // Admin Demo Questions (Strictly for Item 6 Instructor/Admin Demo UI)
+    const INITIAL_ADMIN_QUESTIONS = [
+      {
+        id: "110-BL-31",
+        slot_type: "current_phase",
+        phase: "S3_Plan",
+        component: "Corridors & Egress",
+        verified: true,
+        stem: "依建築技術規則建築設計施工編規定，H-2 類組集合住宅（地上 6 層以上）兩側均設有居室之共同使用走廊，其淨寬度至少應為多少公尺以上？",
+        options_list: ["1.20 公尺", "1.60 公尺", "1.80 公尺", "2.40 公尺"],
+        correct_index: 1,
+        design_tip_error: "⚠️ 評圖警語：雙側有居室的走廊只畫 1.20m 會直接違反法規！鎖定平面網格前務必將結構牆內淨寬留足至少 1.60m。",
+        design_tip_correct: "💡 設計重點：草圖階段建議先以牆心距 1.75m–1.80m 控制雙側走廊，預留粉刷面與消防栓箱不致侵入淨寬。",
+        cohort_error_rate: 68,
+        important_votes: 19
+      },
+      {
+        id: "113-BC-18",
+        slot_type: "current_phase",
+        phase: "S2_Grid",
+        component: "Excavation & Foundation",
+        verified: true,
+        stem: "地下室開挖工程採用連續壁作為擋土兼永久地下外牆時，關於施工順序與防水細節之敘述，下列何者最為正確？",
+        options_list: [
+          "導溝應於連續壁槽溝開挖完成後再行澆置固定",
+          "連續壁單元接頭處常於接頭處設置止水帶或高壓灌漿防止滲水",
+          "開挖期間不需觀測鄰房傾斜與地下水位變化",
+          "連續壁僅能用於無地下水之卵礫石地盤"
+        ],
+        correct_index: 1,
+        design_tip_error: "⚠️ 評圖警語：地下室開挖切記先做「導溝」定位再抓挖槽溝，且單元接頭止水與監測系統缺一不可。",
+        design_tip_correct: "💡 設計重點：繪製地下室剖面大樣時，需考慮連續壁厚度（常見 60–100cm）及複壁（雙層牆）滲水截流空間。",
+        cohort_error_rate: 54,
+        important_votes: 16
+      },
+      {
+        id: "114-EC-28",
+        slot_type: "fatal_trap",
+        phase: "S3_Plan",
+        component: "Natural Ventilation",
+        verified: true,
+        stem: "為改善集合住宅標準層之自然通風與散熱效能，下列平面開口配置手法中，何者對產生穿堂風壓差效果最顯著？",
+        options_list: [
+          "將進風口與排風口設於同一側外牆且緊鄰排列",
+          "於迎風面與背風面外牆對向開窗並減少室內隔間阻擋",
+          "將排風窗高度全部壓低至樓地板下緣並加大面積",
+          "取消所有開窗改採完全密閉之單向機械抽風"
+        ],
+        correct_index: 1,
+        design_tip_error: "⚠️ 評圖警語：單面採光居室若無對向開口或挑空風道，室內容易積熱悶濕，建議檢視核心筒是否阻斷穿堂氣流。",
+        design_tip_correct: "💡 設計重點：迎風面開窗導入氣流搭配背風面或中庭高窗煙囪效應，可大幅提升居住熱舒適度。",
+        cohort_error_rate: 49,
+        important_votes: 14
+      },
+      {
+        id: "114-ST-30",
+        slot_type: "current_phase",
+        phase: "S2_Grid",
+        component: "Seismic Shear Wall",
+        verified: true,
+        stem: "鋼筋混凝土建築進行耐震平面配置時，若樓層中出現大量偏置一側的剪力牆，導致「剛心」與「質心」距離過大，最可能引發何種破壞效應？",
+        options_list: [
+          "因扭轉力矩過大造成建築物單側柱列嚴重剪力破壞",
+          "地下室浮力大幅增加導致基礎上浮",
+          "樓板混凝土水灰比失衡造成乾縮裂縫",
+          "所有樓層同時進入理想純彎矩降伏狀態"
+        ],
+        correct_index: 0,
+        design_tip_error: "⚠️ 評圖警語：偏心核心筒或三面玻璃帷幕＋一面實牆（單側剛度過高），極易產生嚴重地震扭轉角變形！",
+        design_tip_correct: "💡 設計重點：規劃 S2 柱網與核心筒位置時，盡量讓剪力牆對稱配置於平面周邊，使剛心與質心接近重合。",
+        cohort_error_rate: 79,
+        important_votes: 22
+      },
+      {
+        id: "113-BL-19",
+        slot_type: "practical_trivia",
+        phase: "General_Trivia",
+        component: "Practice Regulation",
+        verified: true,
+        stem: "依建築師法規定，開業建築師領得開業證書後，其設立建築師事務所執行業務之區域範圍規定為何？",
+        options_list: [
+          "僅限於申請開業登記之直轄市或縣（市）轄區",
+          "全國各直轄市、縣（市）皆可執行業務，無須另行申請登記",
+          "須經內政部核准後始得跨縣市執行兩案以內業務",
+          "需加入欲執業縣市之分會後方得跨區簽證"
+        ],
+        correct_index: 1,
+        design_tip_error: "💡 實務通識：現行建築師法採「全國執業」制度，建築師於任一直轄市或縣（市）登記開業後即可於全國執行業務。",
+        design_tip_correct: "💡 實務通識：正確！依建築師法規定，開業建築師得於全國執行受託業務，但變更事務所地址時仍須向原登記機關申請核轉。",
+        cohort_error_rate: 41,
+        important_votes: 9
+      }
+    ];
+
+    const INITIAL_STUDENTS = [
+      { id: "M11413809", name: "Jens Michael Woelm", typology: "H2", week: 4, quests_this_week: 4, accuracy: 85, top_weakness: "Seismic Shear Wall Torsion" },
+      { id: "M11513002", name: "ZheYi Li", typology: "H2", week: 4, quests_this_week: 5, accuracy: 90, top_weakness: "Corridor Clear Width" },
+      { id: "B11113014", name: "Pin-Yu Chen", typology: "B4", week: 4, quests_this_week: 3, accuracy: 65, top_weakness: "Diaphragm Wall Waterproofing" },
+      { id: "B11113028", name: "Wei-Ting Lin", typology: "H2", week: 4, quests_this_week: 1, accuracy: 50, top_weakness: "Cross-Ventilation Openings" },
+      { id: "B11113041", name: "Chia-Hao Hsu", typology: "D4", week: 4, quests_this_week: 4, accuracy: 80, top_weakness: "Architect Practice Jurisdiction" }
+    ];
+
+    function App() {
+      const [userId] = useState(getOrCreateUserId);
+      const [role, setRole] = useState("student"); // 'student' | 'admin'
+      const [sidebarOpen, setSidebarOpen] = useState(false); // Closed by default
+      const [apiError, setApiError] = useState("");
+      const [typologyCatalog, setTypologyCatalog] = useState(FALLBACK_TYPOLOGIES);
+
+      // Saved / Important questions persisted in localStorage
+      const [savedQuestions, setSavedQuestions] = useState(loadSavedQuestions);
+      const [revealedSavedIds, setRevealedSavedIds] = useState({});
+
+      // Student Quest state comes 100% from live FastAPI backend
+      const [questQuestions, setQuestQuestions] = useState([]);
+      // Admin Demo state (Item 6 display-only)
+      const [adminQuestions, setAdminQuestions] = useState(INITIAL_ADMIN_QUESTIONS);
+      const [students] = useState(INITIAL_STUDENTS);
+
+      // --- STUDENT STATE ---
+      const [screen, setScreen] = useState("onboarding"); // 'onboarding' | 'confirm' | 'quest' | 'summary' | 'saved'
+      const [uploadError, setUploadError] = useState("");
+      const [isParsing, setIsParsing] = useState(false);
+      const [isSaving, setIsSaving] = useState(false);
+      const [profile, setProfile] = useState({
+        id: "ntust_coliving_01",
+        file_name: "112-2 中山青年共享公寓設計.pdf",
+        title: "中山青年共享公寓設計",
+        country: "TW",
+        typology_primary: "H2",
+        typology_secondary: "B4",
+        structural_material: "RC",
+        total_weeks: 8,
+        current_week: 4,
+        start_date: getLocalDateStr(0),
+        feature_flags: ["has_mezzanine", "has_basement_parking", "has_atrium", "requires_barrier_free_units"],
+        warnings: []
+      });
+      const [activeQuestId, setActiveQuestId] = useState("");
+      const [qIndex, setQIndex] = useState(0);
+      const [selectedOption, setSelectedOption] = useState(null);
+      const [hasChecked, setHasChecked] = useState(false);
+      const [xp, setXp] = useState(loadSavedXp);
+      const [streakState, setStreakState] = useState(loadStreakState);
+      const [streakIncrementedToday, setStreakIncrementedToday] = useState(false);
+      const streak = streakState.count;
+      const [xpPop, setXpPop] = useState(false);
+      const [answersLog, setAnswersLog] = useState([]);
+      const [checkedTips, setCheckedTips] = useState({});
+
+      // --- ADMIN / INSTRUCTOR DEMO STATE (Item 6: Display-Only) ---
+      const [adminTab, setAdminTab] = useState("analytics"); // 'analytics' | 'bank' | 'rules'
+      const [editingQ, setEditingQ] = useState(null);
+      const [showAddModal, setShowAddModal] = useState(false);
+      const [newQ, setNewQ] = useState({
+        id: "114-BL-99",
+        slot_type: "current_phase",
+        phase: "S2_Grid",
+        component: "Core & Stairs",
+        stem: "",
+        optA: "",
+        optB: "",
+        optC: "",
+        optD: "",
+        correct_index: 0,
+        design_tip_error: "Jury Trap: ",
+        design_tip_correct: "Pro Tip: "
+      });
+      const [ruleWeights] = useState({
+        slot1_law_count: 1,
+        slot2_construction_count: 1,
+        slot3_ec_count: 1,
+        slot4_structure_count: 1,
+        slot5_trivia_count: 1
+      });
+
+      const loadTypologies = useCallback(async () => {
+        try {
+          const typRes = await fetch(`${API_BASE}/api/typologies`);
+          if (!typRes.ok) throw new Error(`HTTP ${typRes.status}`);
+          const typData = await typRes.json();
+          if (Array.isArray(typData.typologies) && typData.typologies.length > 0) {
+            setTypologyCatalog(typData.typologies);
+          }
+          setApiError("");
+          return true;
+        } catch (err) {
+          return false;
+        }
+      }, []);
+
+      const syncSavedProject = useCallback(async () => {
+        try {
+          const savedProjId = localStorage.getItem(PROJECT_STORAGE_KEY);
+          if (!savedProjId) return;
+          const res = await fetch(`${API_BASE}/api/projects/${encodeURIComponent(savedProjId)}`);
+          if (!res.ok) return;
+          const proj = await res.json();
+          setProfile((prev) => ({
+            ...prev,
+            id: proj.id || prev.id,
+            title: proj.title || prev.title,
+            country: proj.country || "TW",
+            typology_primary: proj.typology_primary || "H2",
+            typology_secondary: proj.typology_secondary || "",
+            structural_material: proj.structural_material || "ALL",
+            total_weeks: proj.total_weeks || 8,
+            current_week: proj.effective_week || proj.current_week || 1,
+            start_date: proj.start_date || getLocalDateStr(0),
+            feature_flags: Array.isArray(proj.feature_flags) ? proj.feature_flags : prev.feature_flags,
+            warnings: []
+          }));
+        } catch (e) {
+          // Non-fatal if previously saved project ID is unavailable
+        }
+      }, []);
+
+      useEffect(() => {
+        loadTypologies();
+        syncSavedProject();
+      }, [loadTypologies, syncSavedProject]);
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(STREAK_STORAGE_KEY, JSON.stringify(streakState));
+        } catch (e) {}
+      }, [streakState]);
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(XP_STORAGE_KEY, String(xp));
+        } catch (e) {}
+      }, [xp]);
+
+      useEffect(() => {
+        try {
+          localStorage.setItem(SAVED_STORAGE_KEY, JSON.stringify(savedQuestions));
+        } catch (e) {
+          // Ignore storage quota errors
+        }
+      }, [savedQuestions]);
+
+      const currentQuestion = questQuestions[qIndex] || null;
+      const currentOptions = getOptionList(currentQuestion);
+      const displayWeek = Math.min(Math.max(1, Number(profile.current_week) || 1), Math.max(1, Number(profile.total_weeks) || 8));
+      const dayInWeek = computeDayInWeek(profile.start_date);
+      const currentPhase = getPhaseFromWeek(displayWeek, profile.total_weeks);
+      const activeStageGuide = STUDIO_STAGE_GUIDE.find((s) => s.code === currentPhase) || STUDIO_STAGE_GUIDE[0];
+
+      const isQuestionSaved = (qid) => savedQuestions.some((item) => item.id === qid);
+
+      const toggleSavedQuestion = (q) => {
+        if (!q || !q.id) return;
+        const alreadySaved = savedQuestions.some((item) => item.id === q.id);
+        setSavedQuestions((prev) => {
+          if (alreadySaved) {
+            return prev.filter((item) => item.id !== q.id);
+          }
+          const entry = {
+            id: q.id,
+            stem: q.stem,
+            options_list: getOptionList(q),
+            correct_index: typeof q.correct_index === "number" ? q.correct_index : 0,
+            tip: getQuestionTip(q, false),
+            saved_at: new Date().toISOString()
+          };
+          return [entry, ...prev];
+        });
+        // Keep answersLog in sync if this question was already checked
+        setAnswersLog((prev) =>
+          prev.map((item) =>
+            item.question_id === q.id ? { ...item, is_relevant: !alreadySaved } : item
+          )
+        );
+      };
+
+      const removeSavedQuestion = (qid) => {
+        setSavedQuestions((prev) => prev.filter((item) => item.id !== qid));
+        setAnswersLog((prev) =>
+          prev.map((item) => (item.question_id === qid ? { ...item, is_relevant: false } : item))
+        );
+      };
+
+      const applyParsedDraft = (data, fallbackFileName) => {
+        setProfile((prev) => ({
+          ...prev,
+          id: data.project_id || prev.id || "proj_custom",
+          file_name: data.file_name || fallbackFileName || "Manual Project Setup",
+          title: data.title || prev.title || "Studio Architecture Project",
+          country: data.country || "TW",
+          typology_primary: data.typology_primary || data.typology || "H2",
+          typology_secondary: data.typology_secondary || "",
+          structural_material: data.structural_material || prev.structural_material || "RC",
+          total_weeks: data.total_weeks || 8,
+          current_week: data.current_week || 1,
+          start_date: getLocalDateStr(0),
+          feature_flags: Array.isArray(data.feature_flags) ? data.feature_flags : [],
+          warnings: Array.isArray(data.warnings) ? data.warnings : []
+        }));
+      };
+
+      const handleBackendFailure = (actionLabel, err) => {
+        console.error(actionLabel, err);
+        setApiError(`Failed to ${actionLabel}: Cannot reach backend server (${API_BASE}). Please ensure FastAPI is running.`);
+      };
+
+      // Student Handlers (Strictly Live Backend)
+      const handleFileValidation = async (file) => {
+        setUploadError("");
+        setApiError("");
+        if (!file) return;
+        if (file.type !== "application/pdf" && !file.name.toLowerCase().endsWith(".pdf")) {
+          setUploadError("Invalid file format: Please upload a .PDF studio syllabus (max 10MB).");
+          return;
+        }
+        setIsParsing(true);
+        try {
+          const formData = new FormData();
+          formData.append("file", file);
+          const res = await fetch(`${API_BASE}/api/syllabus/parse`, {
+            method: "POST",
+            body: formData
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          applyParsedDraft(data, file.name);
+          setScreen("confirm");
+        } catch (err) {
+          handleBackendFailure("parse syllabus PDF", err);
+        } finally {
+          setIsParsing(false);
+        }
+      };
+
+      const loadSampleSyllabus = async () => {
+        setUploadError("");
+        setApiError("");
+        setIsParsing(true);
+        try {
+          const res = await fetch(`${API_BASE}/api/syllabus/parse`, { method: "POST" });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          applyParsedDraft(data, data.file_name);
+          setScreen("confirm");
+        } catch (err) {
+          handleBackendFailure("load sample syllabus", err);
+        } finally {
+          setIsParsing(false);
+        }
+      };
+
+      const startManualSetup = () => {
+        setUploadError("");
+        setApiError("");
+        setProfile((prev) => ({
+          ...prev,
+          id: `proj_${Date.now().toString(36)}`,
+          file_name: "Manual Setup (No PDF)",
+          title: "My Architecture Studio Project",
+          typology_primary: "H2",
+          typology_secondary: "",
+          structural_material: "RC",
+          total_weeks: 8,
+          current_week: 1,
+          start_date: getLocalDateStr(0),
+          feature_flags: ["requires_barrier_free_units"],
+          warnings: []
+        }));
+        setScreen("confirm");
+      };
+
+      const confirmAndStartQuest = async () => {
+        setApiError("");
+        setIsSaving(true);
+        const featuresObj = {};
+        FEATURE_FLAG_IDS.forEach((flagId) => {
+          featuresObj[flagId] = profile.feature_flags.includes(flagId);
+        });
+
+        try {
+          const projPayload = {
+            id: profile.id || "ntust_coliving_01",
+            title: profile.title.trim() || "Architecture Studio Project",
+            country: profile.country || "TW",
+            typology_primary: profile.typology_primary || "H2",
+            typology_secondary: profile.typology_secondary || null,
+            structural_material: profile.structural_material || "ALL",
+            total_weeks: Number(profile.total_weeks) || 8,
+            current_week: Math.min(Number(profile.current_week) || 1, Number(profile.total_weeks) || 8),
+            features: featuresObj
+          };
+          const saveRes = await fetch(`${API_BASE}/api/projects`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(projPayload)
+          });
+          if (!saveRes.ok) throw new Error(`HTTP ${saveRes.status} project save`);
+          const savedProj = await saveRes.json();
+          try {
+            localStorage.setItem(PROJECT_STORAGE_KEY, savedProj.id);
+          } catch (e) {}
+          setProfile((prev) => ({
+            ...prev,
+            id: savedProj.id,
+            total_weeks: savedProj.total_weeks || prev.total_weeks,
+            current_week: savedProj.effective_week || prev.current_week,
+            start_date: savedProj.start_date || getLocalDateStr(0),
+            warnings: []
+          }));
+
+          const questRes = await fetch(`${API_BASE}/api/quest/assemble`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              project_id: savedProj.id,
+              week: savedProj.effective_week,
+              user_id: userId,
+              structural_material: savedProj.structural_material,
+              feature_flags: savedProj.feature_flags
+            })
+          });
+          if (!questRes.ok) throw new Error(`HTTP ${questRes.status} quest assemble`);
+          const questData = await questRes.json();
+          if (!Array.isArray(questData.questions) || questData.questions.length === 0) {
+            throw new Error("Backend returned no questions");
+          }
+
+          setQuestQuestions(questData.questions);
+          setActiveQuestId(questData.quest_id || `quest_${savedProj.id}_w${savedProj.effective_week}`);
+          setQIndex(0);
+          setSelectedOption(null);
+          setHasChecked(false);
+          setAnswersLog([]);
+          setScreen("quest");
+        } catch (err) {
+          handleBackendFailure("save project and assemble quest", err);
+        } finally {
+          setIsSaving(false);
+        }
+      };
+
+      const handleCheckAnswer = () => {
+        if (selectedOption === null || hasChecked || !currentQuestion) return;
+        const isCorrect = selectedOption === currentQuestion.correct_index;
+        setHasChecked(true);
+        if (isCorrect) {
+          setXp((prev) => prev + 20);
+          setXpPop(true);
+          setTimeout(() => setXpPop(false), 900);
+        }
+        const tip = getQuestionTip(currentQuestion, isCorrect);
+        const saved = isQuestionSaved(currentQuestion.id);
+
+        setAnswersLog((prev) => [
+          ...prev,
+          {
+            question_id: currentQuestion.id,
+            stem: currentQuestion.stem,
+            is_correct: isCorrect,
+            is_relevant: saved,
+            tip
+          }
+        ]);
+      };
+
+      const handleNextQuestion = async () => {
+        if (qIndex < questQuestions.length - 1) {
+          setQIndex((prev) => prev + 1);
+          setSelectedOption(null);
+          setHasChecked(false);
+          return;
+        }
+        try {
+          const submitRes = await fetch(`${API_BASE}/api/quest/submit`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              quest_id: activeQuestId,
+              user_id: userId,
+              project_id: profile.id,
+              results: answersLog.map((a) => ({
+                question_id: a.question_id,
+                is_correct: a.is_correct,
+                is_relevant: isQuestionSaved(a.question_id) || !!a.is_relevant
+              }))
+            })
+          });
+          if (!submitRes.ok) throw new Error(`HTTP ${submitRes.status}`);
+          const streakRes = completeDailyStreak(streakState);
+          setStreakState(streakRes.next);
+          setStreakIncrementedToday(streakRes.incremented);
+          setScreen("summary");
+        } catch (err) {
+          handleBackendFailure("submit quest results", err);
+        }
+      };
+
+      // Admin Handlers (Demo Only - Item 6)
+      const toggleVerifyQuestion = (id) => {
+        setAdminQuestions((prev) =>
+          prev.map((q) => (q.id === id ? { ...q, verified: !q.verified } : q))
+        );
+      };
+
+      const saveEditedQuestion = () => {
+        if (!editingQ) return;
+        setAdminQuestions((prev) => prev.map((q) => (q.id === editingQ.id ? editingQ : q)));
+        setEditingQ(null);
+      };
+
+      const handleCreateQuestion = (e) => {
+        e.preventDefault();
+        if (!newQ.stem.trim()) return;
+        const created = {
+          id: newQ.id || `custom_${Date.now()}`,
+          slot_type: newQ.slot_type,
+          phase: newQ.phase,
+          component: newQ.component,
+          verified: true,
+          stem: newQ.stem,
+          options_list: [newQ.optA || "Option A", newQ.optB || "Option B", newQ.optC || "Option C", newQ.optD || "Option D"],
+          correct_index: Number(newQ.correct_index),
+          design_tip_error: newQ.design_tip_error,
+          design_tip_correct: newQ.design_tip_correct,
+          cohort_error_rate: 0,
+          important_votes: 0
+        };
+        setAdminQuestions((prev) => [created, ...prev]);
+        setShowAddModal(false);
+      };
+
+      const navigateFromDrawer = (targetScreen) => {
+        setSidebarOpen(false);
+        setRole("student");
+        if (targetScreen === "quest" && questQuestions.length === 0) {
+          confirmAndStartQuest();
+        } else {
+          setScreen(targetScreen);
+        }
+      };
+
+      const latestLog = answersLog[answersLog.length - 1];
+      const unverifiedCount = adminQuestions.filter((q) => q.verified === false).length;
+      const isCurrentImportant = currentQuestion ? isQuestionSaved(currentQuestion.id) : false;
+
+      return (
+        <div className="min-h-screen flex flex-col justify-between">
+          {/* COLLAPSIBLE LEFT SIDEBAR DRAWER (Closed by Default) */}
+          {sidebarOpen && (
+            <div
+              onClick={() => setSidebarOpen(false)}
+              className="fixed inset-0 bg-black/60 backdrop-blur-xs z-40"
+            />
+          )}
+          <aside
+            className={`fixed inset-y-0 left-0 w-72 bg-slate-900 border-r border-slate-800 z-50 transform transition-transform duration-200 ease-out flex flex-col justify-between ${
+              sidebarOpen ? "translate-x-0" : "-translate-x-full"
+            }`}
+          >
+            <div>
+              <div className="px-4 py-4 border-b border-slate-800 flex items-center justify-between">
+                <div className="flex items-center gap-2.5">
+                  <div translate="no" className="w-8 h-8 rounded-lg bg-indigo-600 flex items-center justify-center font-bold text-white shadow">
+                    SQ
+                  </div>
+                  <span className="font-semibold text-sm text-white">StudioQuest Menu</span>
+                </div>
+                <button
+                  onClick={() => setSidebarOpen(false)}
+                  aria-label="Close navigation drawer"
+                  className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800"
+                >
+                  ✕
+                </button>
+              </div>
+
+              <nav className="p-3 space-y-1 text-xs">
+                {[
+                  { id: "onboarding", label: "1. Upload / Setup", icon: "📄" },
+                  { id: "confirm", label: "2. Project Profile", icon: "📐" },
+                  { id: "quest", label: "3. Daily Quest (5 Qs)", icon: "⚡" },
+                  { id: "summary", label: "4. Study Checklist", icon: "✅" }
+                ].map((item) => (
+                  <button
+                    key={item.id}
+                    onClick={() => navigateFromDrawer(item.id)}
+                    className={`w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 font-medium transition text-left ${
+                      role === "student" && screen === item.id
+                        ? "bg-indigo-600/20 text-indigo-200 border border-indigo-500/40"
+                        : "text-slate-300 hover:bg-slate-800/70 hover:text-white"
+                    }`}
+                  >
+                    <span>{item.icon}</span>
+                    <span>{item.label}</span>
+                  </button>
+                ))}
+
+                <div className="pt-3 mt-3 border-t border-slate-800">
+                  <button
+                    onClick={() => navigateFromDrawer("saved")}
+                    className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between font-semibold transition text-left ${
+                      role === "student" && screen === "saved"
+                        ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                        : "text-amber-300 hover:bg-slate-800/70"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span>★</span>
+                      <span>Saved Questions</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/30 text-[11px] font-mono">
+                      {savedQuestions.length}
+                    </span>
+                  </button>
+                </div>
+              </nav>
+            </div>
+
+            <div className="p-4 border-t border-slate-800 text-[11px] text-slate-400 space-y-1">
+              <div className="font-medium text-slate-300 truncate">{profile.title}</div>
+              <div>
+                {profile.typology_primary} · Week {displayWeek}/{profile.total_weeks} · Day {dayInWeek}/7
+              </div>
+            </div>
+          </aside>
+
+          {/* CLEAN MINIMAL HEADER */}
+          <header className="border-b border-slate-800 bg-slate-900/95 backdrop-blur sticky top-0 z-30">
+            <div className="max-w-5xl mx-auto px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              {/* Left: Drawer Toggle + Brand */}
+              <div className="flex items-center gap-3">
+                <button
+                  onClick={() => setSidebarOpen(true)}
+                  aria-label="Open menu"
+                  className="relative p-2 rounded-lg bg-slate-950 border border-slate-800 hover:border-slate-700 text-slate-200 hover:text-white transition"
+                >
+                  <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                    <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+                  </svg>
+                  {savedQuestions.length > 0 && (
+                    <span className="absolute -top-1.5 -right-1.5 px-1.5 py-0.2 rounded-full bg-amber-500 text-slate-950 font-bold text-[10px]">
+                      {savedQuestions.length}
+                    </span>
+                  )}
+                </button>
+
+                <div className="flex items-center gap-2.5">
+                  <div translate="no" className={`w-8 h-8 rounded-lg flex items-center justify-center font-bold text-white shadow ${role === "admin" ? "bg-amber-600" : "bg-indigo-600"}`}>
+                    SQ
+                  </div>
+                  <span className="font-semibold text-sm tracking-tight text-white">StudioQuest</span>
+                </div>
+              </div>
+
+              {/* Right: Current Week Quick Pill + Student / Admin Demo Switcher */}
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRole("student");
+                    setScreen("confirm");
+                  }}
+                  title="Click to adjust studio week"
+                  className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-indigo-500/60 text-xs font-semibold text-indigo-300 hover:text-indigo-200 transition whitespace-nowrap"
+                >
+                  Week {displayWeek}/{profile.total_weeks} · Day {dayInWeek}
+                </button>
+
+                <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 text-xs">
+                <button
+                  onClick={() => setRole("student")}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+                    role === "student" ? "bg-indigo-600 text-white shadow" : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  Student
+                </button>
+                <button
+                  onClick={() => setRole("admin")}
+                  className={`px-3 py-1.5 rounded-lg font-semibold transition flex items-center gap-1.5 ${
+                    role === "admin" ? "bg-amber-600 text-white shadow" : "text-slate-400 hover:text-slate-200"
+                  }`}
+                >
+                  <span>Admin (Demo)</span>
+                  {unverifiedCount > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-rose-500 text-white text-[10px]">
+                      {unverifiedCount}
+                    </span>
+                  )}
+                </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Secondary Sub-Nav */}
+            <div className="bg-slate-950/80 border-t border-slate-800/80">
+              <div className="max-w-5xl mx-auto px-4 py-2 flex items-center justify-between overflow-x-auto">
+                {role === "student" ? (
+                  <div className="flex items-center gap-1 text-xs">
+                    {[
+                      { id: "onboarding", label: "1. Upload / Setup" },
+                      { id: "confirm", label: "2. Project Profile" },
+                      { id: "quest", label: "3. Daily Quest (5 Qs)" },
+                      { id: "summary", label: "4. Study Checklist" },
+                      { id: "saved", label: `★ Saved Questions (${savedQuestions.length})` }
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        onClick={() => {
+                          if (tab.id === "quest" && questQuestions.length === 0) {
+                            confirmAndStartQuest();
+                          } else {
+                            setScreen(tab.id);
+                          }
+                        }}
+                        className={`px-3 py-1 rounded-md transition font-medium whitespace-nowrap ${
+                          screen === tab.id ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="flex items-center gap-1 text-xs">
+                    {[
+                      { id: "analytics", label: "Class Analytics (Demo)" },
+                      { id: "bank", label: `Question Bank (${adminQuestions.length})` },
+                      { id: "rules", label: "5-Slot Engine Rules" }
+                    ].map((tab) => (
+                      <button
+                        key={tab.id}
+                        onClick={() => setAdminTab(tab.id)}
+                        className={`px-3 py-1 rounded-md transition font-medium whitespace-nowrap ${
+                          adminTab === tab.id ? "bg-amber-500/20 text-amber-200 border border-amber-500/30" : "text-slate-400 hover:text-slate-200"
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </header>
+
+          {/* ===================================================================== */}
+          {/* VIEW A: STUDENT EXPERIENCE                                            */}
+          {/* ===================================================================== */}
+          {role === "student" && (
+            <main className="max-w-2xl w-full mx-auto px-4 py-8 flex-1 space-y-5">
+              {/* Inline API Error Banner (strictly shown only on actual API failure) */}
+              {apiError && (
+                <div className="p-4 rounded-xl bg-rose-950/70 border border-rose-500/50 text-rose-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                  <span>{apiError}</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      onClick={loadTypologies}
+                      className="px-2.5 py-1 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-semibold"
+                    >
+                      Retry
+                    </button>
+                    <button onClick={() => setApiError("")} className="text-rose-300 underline">
+                      Dismiss
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* SCREEN 1: ONBOARDING */}
+              {screen === "onboarding" && (
+                <div className="space-y-6">
+                  <div className="space-y-2">
+                    <span className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
+                      Step 1 of 4 · Studio Setup
+                    </span>
+                    <h1 className="text-2xl font-bold text-white">
+                      Align Your Studio Progress with Building Codes
+                    </h1>
+                    <p className="text-sm text-slate-400">
+                      Upload your studio brief PDF to extract your building typology and schedule, or skip straight to manual setup.
+                    </p>
+                  </div>
+
+                  <label
+                    onDragOver={(e) => e.preventDefault()}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      handleFileValidation(e.dataTransfer.files?.[0]);
+                    }}
+                    className="block border-2 border-dashed border-slate-700 hover:border-indigo-500 bg-slate-900/60 hover:bg-slate-900 rounded-2xl p-10 text-center cursor-pointer transition group"
+                  >
+                    <input
+                      type="file"
+                      accept=".pdf,application/pdf"
+                      className="hidden"
+                      onChange={(e) => handleFileValidation(e.target.files?.[0])}
+                    />
+                    <div className="w-12 h-12 rounded-xl bg-slate-800 group-hover:bg-indigo-600/20 text-indigo-400 mx-auto flex items-center justify-center mb-4 transition">
+                      <svg className="w-6 h-6" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
+                        <path strokeLinecap="round" strokeLinejoin="round" d="M12 16V4m0 0l-4 4m4-4l4 4M4 20h16" />
+                      </svg>
+                    </div>
+                    <p className="text-base font-medium text-white">
+                      {isParsing ? "Parsing PDF typology and studio schedule..." : "Drag & drop your Studio Syllabus PDF here, or click to browse"}
+                    </p>
+                    <p className="text-xs text-slate-400 mt-1">
+                      PDF up to 10MB
+                    </p>
+                  </label>
+
+                  {uploadError && (
+                    <div className="p-3.5 rounded-xl bg-rose-950/70 border border-rose-500/40 text-rose-200 text-xs flex items-center justify-between">
+                      <span>{uploadError}</span>
+                      <button onClick={() => setUploadError("")} className="text-rose-300 underline ml-3">Dismiss</button>
+                    </div>
+                  )}
+
+                  <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80">
+                    <button
+                      onClick={loadSampleSyllabus}
+                      disabled={isParsing}
+                      className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-sm font-medium shadow-lg transition disabled:opacity-60"
+                    >
+                      Load Sample Studio Brief →
+                    </button>
+                    <button
+                      onClick={startManualSetup}
+                      className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-sm font-medium transition"
+                    >
+                      Skip PDF, Manual Setup →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* SCREEN 2: PROJECT PROFILE SETUP */}
+              {screen === "confirm" && (
+                <div className="space-y-6">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                        Step 2 of 4 · Project Profile
+                      </span>
+                      <h1 className="text-2xl font-bold text-white mt-1">Confirm Your Studio Parameters</h1>
+                    </div>
+                    <span className="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                      {profile.file_name}
+                    </span>
+                  </div>
+
+                  {profile.warnings && profile.warnings.length > 0 && (
+                    <div className="p-3.5 rounded-xl bg-amber-950/50 border border-amber-500/40 text-amber-200 text-xs space-y-1">
+                      <div className="font-semibold">PDF Parser Notice (Please verify below):</div>
+                      {profile.warnings.map((w, i) => (
+                        <div key={i}>• {w}</div>
+                      ))}
+                    </div>
+                  )}
+
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6 shadow-xl">
+                    {/* Project Title */}
+                    <div>
+                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                        Project Title
+                      </label>
+                      <input
+                        type="text"
+                        value={profile.title}
+                        onChange={(e) => setProfile({ ...profile, title: e.target.value })}
+                        placeholder="e.g., Zhongshan Co-Living Studio"
+                        className="w-full bg-slate-950 border border-slate-800 focus:border-indigo-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none"
+                      />
+                    </div>
+
+                    {/* Building Use Group (Dropdowns Only - Quick-select cards removed) */}
+                    <div className="grid sm:grid-cols-2 gap-3">
+                      <div>
+                        <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                          Primary Building Use Group
+                        </label>
+                        <select
+                          value={profile.typology_primary}
+                          onChange={(e) => setProfile({ ...profile, typology_primary: e.target.value })}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white"
+                        >
+                          {typologyCatalog.map((t) => (
+                            <option key={t.code} value={t.code}>{t.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-1.5">
+                          Secondary Use Group (Optional)
+                        </label>
+                        <select
+                          value={profile.typology_secondary || ""}
+                          onChange={(e) => setProfile({ ...profile, typology_secondary: e.target.value })}
+                          className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2.5 text-xs text-white"
+                        >
+                          <option value="">None</option>
+                          {typologyCatalog.map((t) => (
+                            <option key={t.code} value={t.code}>{t.label}</option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Primary Structural Material */}
+                    <div>
+                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
+                        Primary Structural Material
+                      </label>
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                        {STRUCTURAL_MATERIALS.map((mat) => (
+                          <button
+                            key={mat.code}
+                            type="button"
+                            onClick={() => setProfile({ ...profile, structural_material: mat.code })}
+                            className={`p-2.5 rounded-xl border text-left transition ${
+                              profile.structural_material === mat.code
+                                ? "bg-emerald-600/20 border-emerald-500 text-white"
+                                : "bg-slate-950/60 border-slate-800 text-slate-400 hover:border-slate-700"
+                            }`}
+                          >
+                            <div translate="no" className="font-bold text-xs">{mat.code}</div>
+                            <div className="text-[10px] opacity-80 mt-0.5 truncate">{mat.label}</div>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Studio Duration & Current Week (Phase Pill Removed) */}
+                    <div className="space-y-3">
+                      <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400">
+                        Studio Schedule & Current Week
+                      </label>
+
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs text-slate-400">Duration:</span>
+                        {[4, 8, 16].map((wCount) => (
+                          <button
+                            key={wCount}
+                            type="button"
+                            onClick={() =>
+                              setProfile((prev) => ({
+                                ...prev,
+                                total_weeks: wCount,
+                                current_week: Math.min(prev.current_week, wCount)
+                              }))
+                            }
+                            className={`px-3 py-1 rounded-lg text-xs font-semibold border transition ${
+                              profile.total_weeks === wCount
+                                ? "bg-indigo-600 text-white border-indigo-500"
+                                : "bg-slate-950 text-slate-400 border-slate-800 hover:border-slate-700"
+                            }`}
+                          >
+                            {wCount} Weeks
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="bg-slate-950/60 p-4 rounded-xl border border-slate-800 space-y-3">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                          <span className="text-slate-400">
+                            Current Focus: <strong className="text-slate-200">{activeStageGuide.label}</strong>
+                          </span>
+                          <span className="font-bold text-white text-sm whitespace-nowrap">
+                            Week {displayWeek} / {profile.total_weeks} · <span className="text-indigo-300">Day {dayInWeek} / 7</span>
+                          </span>
+                        </div>
+
+                        <input
+                          type="range"
+                          min="1"
+                          max={profile.total_weeks}
+                          value={displayWeek}
+                          onChange={(e) =>
+                            setProfile({
+                              ...profile,
+                              current_week: Number(e.target.value),
+                              start_date: getLocalDateStr(0)
+                            })
+                          }
+                          className="w-full accent-indigo-500 cursor-pointer"
+                        />
+
+                        {/* Clickable Week Tick Ruler */}
+                        <div
+                          className="grid gap-1 text-center"
+                          style={{ gridTemplateColumns: `repeat(${profile.total_weeks}, minmax(0, 1fr))` }}
+                        >
+                          {Array.from({ length: profile.total_weeks }, (_, i) => i + 1).map((wk) => {
+                            const active = wk === displayWeek;
+                            return (
+                              <button
+                                key={wk}
+                                type="button"
+                                onClick={() =>
+                                  setProfile({
+                                    ...profile,
+                                    current_week: wk,
+                                    start_date: getLocalDateStr(0)
+                                  })
+                                }
+                                className={`py-1 rounded text-[10px] font-mono transition ${
+                                  active
+                                    ? "bg-indigo-600 text-white font-bold shadow"
+                                    : "text-slate-500 hover:text-slate-200 hover:bg-slate-900"
+                                }`}
+                              >
+                                {profile.total_weeks <= 8 ? `W${wk}` : wk}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {/* 4-Stage Studio Guide Bar */}
+                        <div className="grid grid-cols-4 gap-1.5 pt-1">
+                          {STUDIO_STAGE_GUIDE.map((stage) => {
+                            const isStageActive = stage.code === currentPhase;
+                            return (
+                              <div
+                                key={stage.code}
+                                className={`text-center py-1 px-1 rounded-lg text-[10px] border transition ${
+                                  isStageActive
+                                    ? "bg-indigo-500/15 border-indigo-500/40 text-indigo-200 font-semibold"
+                                    : "bg-slate-900/60 border-slate-800/80 text-slate-500"
+                                }`}
+                              >
+                                {stage.label}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between">
+                    <button onClick={() => setScreen("onboarding")} className="text-xs text-slate-400 hover:text-white">
+                      ← Back to Upload
+                    </button>
+                    <button
+                      onClick={confirmAndStartQuest}
+                      disabled={isSaving}
+                      className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm shadow-lg disabled:opacity-60"
+                    >
+                      {isSaving ? "Assembling Daily Quest..." : "Confirm & Start Daily Quest →"}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* SCREEN 3: DAILY QUEST (All Red-Circled Badges Removed + Mark as Important Added) */}
+              {screen === "quest" && (
+                !currentQuestion ? (
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-4">
+                    <p className="text-sm text-slate-300">No active quest loaded yet. Confirm your project profile to start today’s questions.</p>
+                    <button
+                      onClick={() => setScreen("confirm")}
+                      className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                    >
+                      Go to Project Profile →
+                    </button>
+                  </div>
+                ) : (
+                  <div className="space-y-5">
+                    {/* Clean Progress Bar (Slot Label Removed) */}
+                    <div className="flex items-center justify-between gap-4 bg-slate-900 border border-slate-800 p-3.5 rounded-2xl">
+                      <div className="flex-1">
+                        <div className="flex items-center justify-between text-xs mb-1.5">
+                          <span className="font-semibold text-slate-300">
+                            <button
+                              type="button"
+                              onClick={() => setScreen("confirm")}
+                              title="Click to adjust studio week"
+                              className="text-indigo-300 hover:text-indigo-200 underline decoration-dotted underline-offset-2"
+                            >
+                              Week {displayWeek}/{profile.total_weeks} · Day {dayInWeek}
+                            </button>
+                            {" · "}Question {qIndex + 1} of {questQuestions.length}
+                          </span>
+                        </div>
+                        <div className="h-2 w-full bg-slate-800 rounded-full overflow-hidden">
+                          <div
+                            className="h-full bg-indigo-500 transition-all duration-300"
+                            style={{ width: `${((qIndex + (hasChecked ? 1 : 0)) / questQuestions.length) * 100}%` }}
+                          />
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3 pl-3 border-l border-slate-800">
+                        <div className="text-center">
+                          <div className="text-xs font-bold text-amber-400">🔥 {streak}d</div>
+                          <div className="text-[10px] text-slate-500">Streak</div>
+                        </div>
+                        <div className="text-center relative">
+                          <div className="text-xs font-bold text-emerald-400">⚡ {xp} XP</div>
+                          <div className="text-[10px] text-slate-500">Mastery</div>
+                          {xpPop && (
+                            <span className="absolute -top-4 right-0 text-xs font-bold text-emerald-300 animate-bounce">
+                              +20 XP!
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Clean Question Card (Top Tag Pills Removed + Important Toggle Available) */}
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5 shadow-xl">
+                      <div className="flex items-start justify-between gap-3">
+                        <h2 className="text-base sm:text-lg font-semibold text-white leading-relaxed flex-1">
+                          {currentQuestion.stem}
+                        </h2>
+                        <button
+                          type="button"
+                          onClick={() => toggleSavedQuestion(currentQuestion)}
+                          title="Save question to Saved Questions drawer"
+                          className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border shrink-0 transition ${
+                            isCurrentImportant
+                              ? "bg-amber-500/20 border-amber-500/50 text-amber-200"
+                              : "bg-slate-950/70 border-slate-700 text-slate-400 hover:text-amber-200 hover:border-amber-500/40"
+                          }`}
+                        >
+                          {isCurrentImportant ? "★ Important" : "☆ Mark as Important"}
+                        </button>
+                      </div>
+
+                      <div className="space-y-2.5">
+                        {currentOptions.map((opt, idx) => {
+                          const isSelected = selectedOption === idx;
+                          const isCorrect = idx === currentQuestion.correct_index;
+                          let btnStyle = "bg-slate-950/70 border-slate-800 text-slate-200 hover:border-slate-600";
+                          if (!hasChecked && isSelected) btnStyle = "bg-indigo-600/20 border-indigo-500 text-white";
+                          else if (hasChecked && isCorrect) btnStyle = "bg-emerald-950/70 border-emerald-500 text-emerald-200";
+                          else if (hasChecked && isSelected && !isCorrect) btnStyle = "bg-rose-950/70 border-rose-500 text-rose-200";
+
+                          return (
+                            <button
+                              key={idx}
+                              disabled={hasChecked}
+                              onClick={() => setSelectedOption(idx)}
+                              className={`w-full p-3.5 rounded-xl border text-left text-sm transition flex items-start gap-3 ${btnStyle}`}
+                            >
+                              <span translate="no" className="w-6 h-6 rounded-md bg-slate-800/90 flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">
+                                {String.fromCharCode(65 + idx)}
+                              </span>
+                              <span className="leading-relaxed">{opt}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {!hasChecked && (
+                        <button
+                          disabled={selectedOption === null}
+                          onClick={handleCheckAnswer}
+                          className={`w-full py-3 rounded-xl font-semibold text-sm transition ${
+                            selectedOption !== null
+                              ? "bg-indigo-600 hover:bg-indigo-500 text-white shadow-lg"
+                              : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                          }`}
+                        >
+                          Check Answer
+                        </button>
+                      )}
+                    </div>
+
+                    {/* Clean Feedback Card (Law Reference Badge Removed, Mark as Important Kept) */}
+                    {hasChecked && latestLog && (
+                      <div
+                        className={`rounded-2xl p-5 border space-y-3 ${
+                          latestLog.is_correct ? "bg-emerald-950/40 border-emerald-500/40" : "bg-rose-950/40 border-rose-500/40"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className={`text-xs font-bold uppercase tracking-wider ${latestLog.is_correct ? "text-emerald-400" : "text-rose-400"}`}>
+                            {latestLog.is_correct ? "✓ Correct (+20 XP)" : "✕ Review Design Note"}
+                          </span>
+                        </div>
+                        <p className="text-sm text-slate-100 leading-relaxed font-medium">{latestLog.tip}</p>
+                        <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80">
+                          <button
+                            type="button"
+                            onClick={() => toggleSavedQuestion(currentQuestion)}
+                            className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
+                              isCurrentImportant
+                                ? "bg-amber-500/20 border-amber-500/50 text-amber-200"
+                                : "bg-slate-900 border-slate-700 text-slate-400 hover:text-amber-200"
+                            }`}
+                          >
+                            {isCurrentImportant ? "★ Important" : "☆ Mark as Important"}
+                          </button>
+                          <button
+                            onClick={handleNextQuestion}
+                            className="px-5 py-2 rounded-xl bg-white text-slate-950 hover:bg-slate-200 font-semibold text-xs"
+                          >
+                            {qIndex < questQuestions.length - 1 ? "Next Question →" : "Finish & View Checklist →"}
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                )
+              )}
+
+              {/* SCREEN 4: SUMMARY CHECKLIST */}
+              {screen === "summary" && (
+                <div className="space-y-6">
+                  <div className="bg-gradient-to-br from-indigo-900/50 to-slate-900 border border-indigo-500/30 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
+                    <div>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
+                        Daily Quest Complete · {profile.typology_primary} · {profile.structural_material} · Week {displayWeek}/{profile.total_weeks} · Day {dayInWeek}/7 ({currentPhase})
+                      </span>
+                      <h1 className="text-2xl font-bold text-white mt-1">Today’s Studio Drawing Checklist</h1>
+                      <p className="text-xs text-slate-300 mt-1">
+                        {streakIncrementedToday
+                          ? `🔥 +1 Day Streak! You reached ${streak} day${streak === 1 ? "" : "s"} in a row.`
+                          : `✓ Streak already secured today (${streak} day${streak === 1 ? "" : "s"}). Extra sets earn XP without double-counting days.`}
+                      </p>
+                    </div>
+                    <div className="flex gap-3">
+                      <div className="bg-slate-950/80 border border-slate-800 px-3.5 py-2 rounded-xl text-center">
+                        <div className="text-lg font-bold text-emerald-400">
+                          {answersLog.filter((a) => a.is_correct).length}/{questQuestions.length || 0}
+                        </div>
+                        <div className="text-[10px] text-slate-400 uppercase">Score</div>
+                      </div>
+                      <div className="bg-slate-950/80 border border-slate-800 px-3.5 py-2 rounded-xl text-center">
+                        <div className="text-lg font-bold text-amber-400">🔥 {streak}</div>
+                        <div className="text-[10px] text-slate-400 uppercase">Streak</div>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="space-y-3">
+                    {answersLog.map((item) => {
+                      const done = !!checkedTips[item.question_id];
+                      const markedImportant = isQuestionSaved(item.question_id) || item.is_relevant;
+                      return (
+                        <div
+                          key={item.question_id}
+                          onClick={() => setCheckedTips((prev) => ({ ...prev, [item.question_id]: !prev[item.question_id] }))}
+                          className={`p-4 rounded-xl border cursor-pointer transition flex items-start gap-3.5 ${
+                            done ? "bg-slate-900/40 border-slate-800 opacity-60" : "bg-slate-900 border-slate-800 hover:border-slate-700"
+                          }`}
+                        >
+                          <input type="checkbox" checked={done} onChange={() => {}} className="mt-1 w-4 h-4 accent-indigo-500 rounded" />
+                          <div className="flex-1 space-y-1.5">
+                            {markedImportant && (
+                              <div>
+                                <span className="text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30">
+                                  ★ Important
+                                </span>
+                              </div>
+                            )}
+                            <p className={`text-sm ${done ? "line-through text-slate-500" : "text-slate-100"}`}>{item.tip}</p>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
+                    <button
+                      onClick={() => setScreen("saved")}
+                      className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-300 text-xs font-semibold"
+                    >
+                      ★ View Saved Questions ({savedQuestions.length})
+                    </button>
+                    <button
+                      onClick={confirmAndStartQuest}
+                      className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow"
+                    >
+                      Start Another 5-Question Set →
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* SCREEN 5: SAVED QUESTIONS (Important Bank) */}
+              {screen === "saved" && (
+                <div className="space-y-6">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <span className="text-xs font-semibold uppercase tracking-wider text-amber-400">
+                        Personal Review Bank
+                      </span>
+                      <h1 className="text-2xl font-bold text-white mt-1">
+                        ★ Saved Questions ({savedQuestions.length})
+                      </h1>
+                      <p className="text-xs text-slate-400 mt-1">
+                        Questions marked as Important during daily quests are stored here for quick review.
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => navigateFromDrawer("quest")}
+                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow"
+                    >
+                      Back to Quest →
+                    </button>
+                  </div>
+
+                  {savedQuestions.length === 0 ? (
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-3">
+                      <div className="text-2xl">☆</div>
+                      <h2 className="text-base font-semibold text-white">No saved questions yet</h2>
+                      <p className="text-xs text-slate-400 max-w-md mx-auto">
+                        While answering a daily quest, click “☆ Mark as Important” on any question to save it here for review.
+                      </p>
+                      <button
+                        onClick={() => navigateFromDrawer("quest")}
+                        className="mt-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                      >
+                        Go to Daily Quest
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-4">
+                      {savedQuestions.map((item) => {
+                        const revealed = !!revealedSavedIds[item.id];
+                        const opts = getOptionList(item);
+                        return (
+                          <div key={item.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow">
+                            <div className="flex items-start justify-between gap-3">
+                              <div className="space-y-1 flex-1">
+                                <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold">
+                                  ★ Important
+                                </span>
+                                <h3 className="text-sm sm:text-base font-semibold text-white leading-relaxed pt-1">
+                                  {item.stem}
+                                </h3>
+                              </div>
+                              <button
+                                onClick={() => removeSavedQuestion(item.id)}
+                                className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-rose-950/60 border border-slate-800 hover:border-rose-500/40 text-slate-400 hover:text-rose-200 text-xs shrink-0 transition"
+                              >
+                                Remove
+                              </button>
+                            </div>
+
+                            <div className="space-y-2">
+                              {opts.map((opt, idx) => {
+                                const isCorrect = idx === item.correct_index;
+                                return (
+                                  <div
+                                    key={idx}
+                                    className={`p-2.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+                                      revealed && isCorrect
+                                        ? "bg-emerald-950/60 border-emerald-500 text-emerald-200"
+                                        : "bg-slate-950/60 border-slate-800 text-slate-300"
+                                    }`}
+                                  >
+                                    <span translate="no" className="w-5 h-5 rounded bg-slate-800 flex items-center justify-center text-[11px] font-bold shrink-0">
+                                      {String.fromCharCode(65 + idx)}
+                                    </span>
+                                    <span className="leading-relaxed">{opt}</span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            {revealed && item.tip && (
+                              <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-200 leading-relaxed">
+                                {item.tip}
+                              </div>
+                            )}
+
+                            <div className="flex justify-end">
+                              <button
+                                onClick={() =>
+                                  setRevealedSavedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
+                                }
+                                className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
+                              >
+                                {revealed ? "Hide Answer" : "Show Answer"}
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
+            </main>
+          )}
+
+          {/* ===================================================================== */}
+          {/* VIEW B: INSTRUCTOR / ADMIN PORTAL (DEMO DISPLAY ONLY - ITEM 6)        */}
+          {/* ===================================================================== */}
+          {role === "admin" && (
+            <main className="max-w-5xl w-full mx-auto px-4 py-8 flex-1 space-y-6">
+              <div className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-200 text-xs flex items-center justify-between">
+                <span>Instructor Portal is currently in <strong>Demo Display Mode</strong> for presentation previews.</span>
+              </div>
+
+              {/* TAB 1: CLASS ANALYTICS & COHORT ERROR RATES */}
+              {adminTab === "analytics" && (
+                <div className="space-y-6">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
+                    <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
+                      <div className="text-xs text-slate-400">Active Studio Cohort</div>
+                      <div className="text-2xl font-bold text-white mt-1">24 Students</div>
+                      <div className="text-[11px] text-emerald-400 mt-1">87.5% weekly participation</div>
+                    </div>
+                    <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
+                      <div className="text-xs text-slate-400">Cohort Avg. Accuracy</div>
+                      <div className="text-2xl font-bold text-amber-400 mt-1">74.0%</div>
+                      <div className="text-[11px] text-slate-400 mt-1">Week 4 · {currentPhase}</div>
+                    </div>
+                    <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
+                      <div className="text-xs text-slate-400">Top Jury Risk Area</div>
+                      <div className="text-lg font-bold text-rose-400 mt-1">Seismic Shear Wall Torsion</div>
+                      <div className="text-[11px] text-slate-400 mt-1">79% cohort error rate</div>
+                    </div>
+                    <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
+                      <div className="text-xs text-slate-400">Demo Sample Bank</div>
+                      <div className="text-2xl font-bold text-indigo-400 mt-1">{adminQuestions.length} Items</div>
+                      <div className="text-[11px] text-amber-300 mt-1">650 classified MOEX items ready</div>
+                    </div>
+                  </div>
+
+                  {/* Most-Missed Code Topics Bar Chart */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h2 className="text-base font-bold text-white">
+                          Most-Missed Topics & Student “Important” Flags
+                        </h2>
+                        <p className="text-xs text-slate-400">
+                          Helps studio instructors decide which regulations and details to review during desk crits.
+                        </p>
+                      </div>
+                      <span className="text-xs px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-300 border border-amber-500/30">
+                        Recommended Desk-Crit Focus: Shear Wall Torsion & Egress Width
+                      </span>
+                    </div>
+
+                    <div className="space-y-3.5 pt-2">
+                      {[...adminQuestions]
+                        .sort((a, b) => (b.cohort_error_rate || 50) - (a.cohort_error_rate || 50))
+                        .map((q) => {
+                          const errRate = q.cohort_error_rate ?? 45;
+                          const votes = q.important_votes ?? 10;
+                          return (
+                            <div key={q.id} className="space-y-1.5">
+                              <div className="flex flex-wrap items-center justify-between text-xs gap-2">
+                                <div className="flex items-center gap-2">
+                                  <span className="font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">
+                                    {q.component}
+                                  </span>
+                                  <span className="font-medium text-slate-200">{q.id}</span>
+                                </div>
+                                <div className="flex items-center gap-3">
+                                  <span className="text-amber-300">★ {votes} Important flags</span>
+                                  <span className="font-bold text-rose-400">{errRate}% missed</span>
+                                </div>
+                              </div>
+                              <div className="h-2.5 w-full bg-slate-950 rounded-full overflow-hidden border border-slate-800">
+                                <div
+                                  className={`h-full rounded-full ${errRate >= 65 ? "bg-rose-500" : "bg-amber-500"}`}
+                                  style={{ width: `${errRate}%` }}
+                                />
+                              </div>
+                            </div>
+                          );
+                        })}
+                    </div>
+                  </div>
+
+                  {/* Student Roster Table */}
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+                    <div className="p-5 border-b border-slate-800 flex items-center justify-between">
+                      <div>
+                        <h3 className="text-base font-bold text-white">Studio Cohort Progress & Participation</h3>
+                        <p className="text-xs text-slate-400">Tracks weekly quest completion (≥ 3 quests/week = participation credit).</p>
+                      </div>
+                    </div>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-slate-950 text-slate-400 uppercase">
+                          <tr>
+                            <th className="px-4 py-3">Student ID</th>
+                            <th className="px-4 py-3">Name</th>
+                            <th className="px-4 py-3">Typology</th>
+                            <th className="px-4 py-3">Quests / Wk</th>
+                            <th className="px-4 py-3">Accuracy</th>
+                            <th className="px-4 py-3">Primary Blindspot</th>
+                            <th className="px-4 py-3">Credit Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-800">
+                          {students.map((st) => (
+                            <tr key={st.id} className="hover:bg-slate-800/40">
+                              <td className="px-4 py-3 font-mono text-slate-300">{st.id}</td>
+                              <td className="px-4 py-3 font-medium text-white">{st.name}</td>
+                              <td className="px-4 py-3">
+                                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">{st.typology}</span>
+                              </td>
+                              <td className="px-4 py-3 font-semibold text-indigo-300">{st.quests_this_week} / 5</td>
+                              <td className="px-4 py-3">{st.accuracy}%</td>
+                              <td className="px-4 py-3 text-slate-300">{st.top_weakness}</td>
+                              <td className="px-4 py-3">
+                                {st.quests_this_week >= 3 ? (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30">
+                                    ✓ On Track
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 border border-rose-500/30">
+                                    ⚠ Behind
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 2: QUESTION BANK */}
+              {adminTab === "bank" && (
+                <div className="space-y-5">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <h2 className="text-xl font-bold text-white">Question Bank & Phase Tagging Preview</h2>
+                      <p className="text-xs text-slate-400">
+                        Review phase labels (S1_Site–S4_Detail) and studio design tips (Demo preview).
+                      </p>
+                    </div>
+                    <button
+                      onClick={() => setShowAddModal(true)}
+                      className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shadow"
+                    >
+                      + Add Sample Question
+                    </button>
+                  </div>
+
+                  <div className="space-y-3">
+                    {adminQuestions.map((q) => (
+                      <div
+                        key={q.id}
+                        className={`p-5 rounded-2xl border space-y-3 ${
+                          q.verified !== false ? "bg-slate-900 border-slate-800" : "bg-amber-950/20 border-amber-500/40"
+                        }`}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2 text-xs">
+                            <span className="font-mono font-bold text-white bg-slate-800 px-2 py-0.5 rounded">{q.id}</span>
+                            {q.phase && <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300">{q.phase}</span>}
+                            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">{q.component}</span>
+                          </div>
+
+                          <div className="flex items-center gap-2 text-xs">
+                            <button
+                              onClick={() => toggleVerifyQuestion(q.id)}
+                              className={`px-2.5 py-1 rounded-lg font-medium transition ${
+                                q.verified !== false
+                                  ? "bg-emerald-600/20 text-emerald-300 border border-emerald-500/30"
+                                  : "bg-amber-600 text-white hover:bg-amber-500"
+                              }`}
+                            >
+                              {q.verified !== false ? "✓ Verified" : "Approve"}
+                            </button>
+                            <button
+                              onClick={() => setEditingQ({ ...q })}
+                              className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200"
+                            >
+                              Edit Tip
+                            </button>
+                          </div>
+                        </div>
+
+                        <p className="text-sm text-slate-100">{q.stem}</p>
+
+                        {(q.design_tip_error || q.design_tip_correct) && (
+                          <div className="grid sm:grid-cols-2 gap-2.5 text-xs pt-1">
+                            {q.design_tip_error && (
+                              <div className="p-2.5 rounded-xl bg-rose-950/30 border border-rose-500/20 text-rose-200">
+                                {q.design_tip_error}
+                              </div>
+                            )}
+                            {q.design_tip_correct && (
+                              <div className="p-2.5 rounded-xl bg-emerald-950/30 border border-emerald-500/20 text-emerald-200">
+                                {q.design_tip_correct}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* TAB 3: 5-SLOT ENGINE & BACKEND ENDPOINTS */}
+              {adminTab === "rules" && (
+                <div className="grid sm:grid-cols-2 gap-6">
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                    <h3 className="text-base font-bold text-white">5-Slot Cross-Disciplinary Assembly</h3>
+                    <p className="text-xs text-slate-400">
+                      Maps 4/8/16 studio weeks proportionally into 4 shared phases (S1_Site → S2_Grid → S3_Plan → S4_Detail):
+                    </p>
+                    <div className="space-y-2.5 text-xs">
+                      {[
+                        { label: "Slot 1 · Building Regulations (Typology Priority)", val: ruleWeights.slot1_law_count },
+                        { label: "Slot 2 · Construction & Detailing (Material Priority)", val: ruleWeights.slot2_construction_count },
+                        { label: "Slot 3 · Environmental Control (MEP & Physics)", val: ruleWeights.slot3_ec_count },
+                        { label: "Slot 4 · Structural Systems (Material + Intuition)", val: ruleWeights.slot4_structure_count },
+                        { label: "Slot 5 · Practical & Admin Trivia", val: ruleWeights.slot5_trivia_count }
+                      ].map((row, i) => (
+                        <div key={i} className="flex items-center justify-between p-3 rounded-xl bg-slate-950 border border-slate-800">
+                          <span>{row.label}</span>
+                          <span className="font-mono font-bold text-indigo-300">{row.val} Q</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                    <h3 className="text-base font-bold text-white">Live FastAPI Endpoints</h3>
+                    <p className="text-xs text-slate-400">
+                      Student view communicates live with <code className="text-amber-300">{API_BASE}</code>:
+                    </p>
+                    <div className="space-y-2 text-xs font-mono">
+                      <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <span className="text-sky-400">GET</span> /api/typologies
+                        <div className="text-[11px] text-slate-400 font-sans mt-0.5">Fetches all 24 official Taiwan building use groups</div>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <span className="text-emerald-400">POST</span> /api/syllabus/parse
+                        <div className="text-[11px] text-slate-400 font-sans mt-0.5">Extracts typology, schedule, and spatial flags from PDF</div>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <span className="text-emerald-400">POST</span> /api/projects
+                        <div className="text-[11px] text-slate-400 font-sans mt-0.5">Saves project with 4/8/16 weeks & structural material</div>
+                      </div>
+                      <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800">
+                        <span className="text-emerald-400">POST</span> /api/quest/assemble & /api/quest/submit
+                        <div className="text-[11px] text-slate-400 font-sans mt-0.5">Assembles 5-Slot daily quest & records results</div>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </main>
+          )}
+
+          {/* EDIT QUESTION MODAL (Admin Demo) */}
+          {editingQ && (
+            <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+              <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-4">
+                <h3 className="text-base font-bold text-white">Edit Design Tips ({editingQ.id})</h3>
+                <div className="space-y-3 text-xs">
+                  <div>
+                    <label className="text-rose-300 block mb-1">Jury Trap (Shown on Error)</label>
+                    <textarea
+                      rows="2"
+                      value={editingQ.design_tip_error || ""}
+                      onChange={(e) => setEditingQ({ ...editingQ, design_tip_error: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-emerald-300 block mb-1">Pro Tip (Shown on Correct)</label>
+                    <textarea
+                      rows="2"
+                      value={editingQ.design_tip_correct || ""}
+                      onChange={(e) => setEditingQ({ ...editingQ, design_tip_correct: e.target.value })}
+                      className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
+                    />
+                  </div>
+                </div>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button onClick={() => setEditingQ(null)} className="px-4 py-2 rounded-lg bg-slate-800 text-xs">Cancel</button>
+                  <button onClick={saveEditedQuestion} className="px-4 py-2 rounded-lg bg-amber-600 text-white text-xs font-semibold">
+                    Save Changes
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ADD QUESTION MODAL (Admin Demo) */}
+          {showAddModal && (
+            <div className="fixed inset-0 bg-black/75 backdrop-blur-sm flex items-center justify-center p-4 z-50">
+              <form onSubmit={handleCreateQuestion} className="bg-slate-900 border border-slate-700 rounded-2xl max-w-lg w-full p-6 space-y-3 text-xs">
+                <h3 className="text-base font-bold text-white">Add Sample Question (Demo)</h3>
+                <div className="grid grid-cols-3 gap-2">
+                  <input
+                    placeholder="Question ID"
+                    value={newQ.id}
+                    onChange={(e) => setNewQ({ ...newQ, id: e.target.value })}
+                    className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white"
+                  />
+                  <select
+                    value={newQ.phase}
+                    onChange={(e) => setNewQ({ ...newQ, phase: e.target.value })}
+                    className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white"
+                  >
+                    <option value="S1_Site">S1_Site</option>
+                    <option value="S2_Grid">S2_Grid</option>
+                    <option value="S3_Plan">S3_Plan</option>
+                    <option value="S4_Detail">S4_Detail</option>
+                  </select>
+                  <input
+                    placeholder="Component"
+                    value={newQ.component}
+                    onChange={(e) => setNewQ({ ...newQ, component: e.target.value })}
+                    className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white"
+                  />
+                </div>
+                <textarea
+                  required
+                  rows="2"
+                  placeholder="Question stem..."
+                  value={newQ.stem}
+                  onChange={(e) => setNewQ({ ...newQ, stem: e.target.value })}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-3 py-2 text-white"
+                />
+                <div className="grid grid-cols-2 gap-2">
+                  <input required placeholder="Option A" value={newQ.optA} onChange={(e) => setNewQ({ ...newQ, optA: e.target.value })} className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+                  <input required placeholder="Option B" value={newQ.optB} onChange={(e) => setNewQ({ ...newQ, optB: e.target.value })} className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+                  <input required placeholder="Option C" value={newQ.optC} onChange={(e) => setNewQ({ ...newQ, optC: e.target.value })} className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+                  <input required placeholder="Option D" value={newQ.optD} onChange={(e) => setNewQ({ ...newQ, optD: e.target.value })} className="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-white" />
+                </div>
+                <select
+                  value={newQ.correct_index}
+                  onChange={(e) => setNewQ({ ...newQ, correct_index: Number(e.target.value) })}
+                  className="w-full bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-2 text-white"
+                >
+                  <option value={0}>Correct: Option A</option>
+                  <option value={1}>Correct: Option B</option>
+                  <option value={2}>Correct: Option C</option>
+                  <option value={3}>Correct: Option D</option>
+                </select>
+                <div className="flex justify-end gap-2 pt-2">
+                  <button type="button" onClick={() => setShowAddModal(false)} className="px-4 py-2 rounded-lg bg-slate-800">Cancel</button>
+                  <button type="submit" className="px-4 py-2 rounded-lg bg-amber-600 text-white font-semibold">Add Question</button>
+                </div>
+              </form>
+            </div>
+          )}
+
+          <footer className="border-t border-slate-900 py-4 text-center text-[11px] text-slate-500">
+            StudioQuest · Architectural Code Micro-Learning
+          </footer>
+        </div>
+      );
+    }
+
+    const root = ReactDOM.createRoot(document.getElementById("root"));
+    root.render(<App />);
+  </script>
+</body>
+</html>

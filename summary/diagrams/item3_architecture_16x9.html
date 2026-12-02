@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StudioQuest — Item 3 System Architecture (3-Tier 16:9)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: #0b1120;
+      color: #e2e8f0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+      gap: 16px;
+    }
+    .toolbar {
+      width: 100%;
+      max-width: 1280px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 14px;
+      padding: 12px 18px;
+    }
+    .toolbar-info h1 {
+      font-size: 15px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .toolbar-info p {
+      font-size: 12px;
+      color: #94a3b8;
+      margin-top: 2px;
+    }
+    .toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button {
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #f1f5f9;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button:hover { background: #334155; }
+    button.primary {
+      background: #4f46e5;
+      border-color: #6366f1;
+      color: #ffffff;
+    }
+    button.primary:hover { background: #4338ca; }
+    button.accent {
+      background: #059669;
+      border-color: #10b981;
+      color: #ffffff;
+    }
+    button.accent:hover { background: #047857; }
+    .stage {
+      width: 100%;
+      max-width: 1280px;
+      aspect-ratio: 16 / 9;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid #1e293b;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .stage svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="toolbar-info">
+      <h1>StudioQuest — Item 3: System Architecture (3-Tier Blueprint · 16:9)</h1>
+      <p>Switch between Light Slide and Dark Slide themes, then export HD PNG (3200×1800) or vector SVG directly into PowerPoint / Canva.</p>
+    </div>
+    <div class="toolbar-actions">
+      <button id="btn-theme" type="button" onclick="toggleTheme()">Switch to Dark Slide Theme</button>
+      <button class="primary" type="button" onclick="downloadSVG()">Download Vector (.svg)</button>
+      <button class="accent" type="button" onclick="downloadPNG()">Download HD PNG (3200×1800)</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <svg id="arch-svg" viewBox="0 0 1600 900" xmlns="http://www.w3.org/2000/svg" font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif">
+      <style id="svg-theme-style"></style>
+      <defs>
+        <marker id="arrow-end" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="arrow-head" />
+        </marker>
+        <marker id="arrow-start" viewBox="0 0 10 10" refX="1.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M 9 1.5 L 1 5 L 9 8.5 z" class="arrow-head" />
+        </marker>
+        <marker id="arrow-offline" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="arrow-head-offline" />
+        </marker>
+      </defs>
+
+      <!-- Canvas Background -->
+      <rect width="1600" height="900" class="bg-canvas" />
+
+      <!-- Header -->
+      <text x="50" y="52" font-size="30" font-weight="700" class="txt-title">StudioQuest — System Architecture</text>
+      <text x="1550" y="52" font-size="16" font-weight="600" text-anchor="end" class="txt-subtitle">3-Tier Web Application + Offline Batch Importer</text>
+
+      <!-- TIER CONTAINERS -->
+      <!-- Tier 1: Client Tier -->
+      <rect x="50" y="94" width="360" height="756" rx="20" class="tier-client" stroke-width="2" />
+      <text x="230" y="126" font-size="13.5" font-weight="800" letter-spacing="1.2" text-anchor="middle" class="txt-tier-client">1. CLIENT TIER (BROWSER)</text>
+
+      <!-- Tier 2: Server Tier -->
+      <rect x="590" y="94" width="430" height="756" rx="20" class="tier-server" stroke-width="2" />
+      <text x="805" y="126" font-size="13.5" font-weight="800" letter-spacing="1.2" text-anchor="middle" class="txt-tier-server">2. SERVER TIER (FASTAPI :8001)</text>
+
+      <!-- Tier 3: Data & Offline Tier -->
+      <rect x="1190" y="94" width="360" height="756" rx="20" class="tier-data" stroke-width="2" />
+      <text x="1370" y="126" font-size="13.5" font-weight="800" letter-spacing="1.2" text-anchor="middle" class="txt-tier-data">3. DATA &amp; OFFLINE TIER</text>
+
+      <!-- ================= TIER 1 COMPONENTS ================= -->
+      <!-- React Web SPA -->
+      <rect x="76" y="150" width="308" height="308" rx="16" class="node-client" stroke-width="2" />
+      <text x="230" y="182" font-size="12" font-weight="700" letter-spacing="1" text-anchor="middle" class="txt-badge-client">USER INTERFACE</text>
+      <text x="230" y="214" font-size="22" font-weight="700" text-anchor="middle" class="txt-primary">React Web SPA</text>
+      <text x="102" y="264" font-size="15" class="txt-muted">• Studio Brief PDF Upload</text>
+      <text x="102" y="302" font-size="15" class="txt-muted">• Project Setup &amp; Week Ruler</text>
+      <text x="102" y="340" font-size="15" class="txt-muted">• 5-Question Quiz &amp; Tips</text>
+      <text x="102" y="378" font-size="15" class="txt-muted">• ★ Saved Questions Drawer</text>
+      <rect x="102" y="406" width="256" height="32" rx="8" class="subcard-client" stroke-width="1" />
+      <text x="230" y="427" font-size="13" font-weight="600" text-anchor="middle" class="txt-badge-client">Tailwind CSS · Served at /app</text>
+
+      <!-- Bi-Arrow: React <-> localStorage -->
+      <line x1="230" y1="466" x2="230" y2="548" class="line-online" stroke-width="2.5" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" />
+      <rect x="145" y="493" width="170" height="28" rx="14" class="pill-bg" stroke-width="1.5" />
+      <text x="230" y="511" font-size="12.5" font-weight="700" text-anchor="middle" class="txt-pill">Sync Local State</text>
+
+      <!-- Browser localStorage -->
+      <rect x="76" y="556" width="308" height="256" rx="16" class="node-storage" stroke-width="2" />
+      <text x="230" y="590" font-size="12" font-weight="700" letter-spacing="1" text-anchor="middle" class="txt-badge-storage">CLIENT STORAGE</text>
+      <text x="230" y="624" font-size="21" font-weight="700" text-anchor="middle" class="txt-primary">Browser localStorage</text>
+      <text x="102" y="674" font-size="15" class="txt-muted">• user_id &amp; project_id</text>
+      <text x="102" y="712" font-size="15" class="txt-muted">• Daily Streak (1/day)</text>
+      <text x="102" y="750" font-size="15" class="txt-muted">• Bookmarked Questions</text>
+
+      <!-- ================= TIER 2 COMPONENTS ================= -->
+      <!-- Box 2.1: FastAPI + Pydantic -->
+      <rect x="616" y="150" width="378" height="198" rx="16" class="node-backend" stroke-width="2" />
+      <text x="805" y="180" font-size="12" font-weight="700" letter-spacing="1" text-anchor="middle" class="txt-badge-backend">API GATEWAY</text>
+      <text x="805" y="210" font-size="21" font-weight="700" text-anchor="middle" class="txt-primary">FastAPI + Pydantic</text>
+      <text x="646" y="250" font-size="14.5" class="txt-muted">• REST Endpoints (/api/* &amp; /app)</text>
+      <text x="646" y="282" font-size="14.5" class="txt-muted">• Request / Response Validation</text>
+      <text x="646" y="314" font-size="14.5" class="txt-muted">• CORS &amp; Effective Week Logic</text>
+
+      <!-- Bi-Arrow: FastAPI <-> Core Modules -->
+      <line x1="805" y1="356" x2="805" y2="408" class="line-online" stroke-width="2.5" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" />
+      <rect x="730" y="369" width="150" height="26" rx="13" class="pill-bg" stroke-width="1.5" />
+      <text x="805" y="386" font-size="12" font-weight="700" text-anchor="middle" class="txt-pill">Internal Call</text>
+
+      <!-- Box 2.2: Core Python Modules -->
+      <rect x="616" y="416" width="378" height="196" rx="16" class="node-backend" stroke-width="2" />
+      <text x="805" y="444" font-size="12" font-weight="700" letter-spacing="1" text-anchor="middle" class="txt-badge-backend">APPLICATION LOGIC</text>
+      <text x="805" y="472" font-size="20" font-weight="700" text-anchor="middle" class="txt-primary">Core Python Modules</text>
+
+      <rect x="632" y="488" width="166" height="106" rx="12" class="subcard-backend" stroke-width="1.5" />
+      <text x="715" y="518" font-size="15.5" font-weight="700" text-anchor="middle" class="txt-primary">PDF Parser</text>
+      <text x="715" y="544" font-size="13" text-anchor="middle" class="txt-muted">pdfplumber</text>
+      <text x="715" y="568" font-size="13" text-anchor="middle" class="txt-muted">24 Typologies</text>
+
+      <rect x="812" y="488" width="166" height="106" rx="12" class="subcard-backend" stroke-width="1.5" />
+      <text x="895" y="518" font-size="15.5" font-weight="700" text-anchor="middle" class="txt-primary">5-Slot Engine</text>
+      <text x="895" y="544" font-size="13" text-anchor="middle" class="txt-muted">Phase Map (S1–S4)</text>
+      <text x="895" y="568" font-size="13" text-anchor="middle" class="txt-muted">0.15^k Soft Decay</text>
+
+      <!-- Bi-Arrow: Core Modules <-> SQLAlchemy -->
+      <line x1="805" y1="620" x2="805" y2="672" class="line-online" stroke-width="2.5" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" />
+      <rect x="730" y="633" width="150" height="26" rx="13" class="pill-bg" stroke-width="1.5" />
+      <text x="805" y="650" font-size="12" font-weight="700" text-anchor="middle" class="txt-pill">ORM Queries</text>
+
+      <!-- Box 2.3: SQLAlchemy ORM -->
+      <rect x="616" y="680" width="378" height="132" rx="16" class="node-backend" stroke-width="2" />
+      <text x="805" y="712" font-size="12" font-weight="700" letter-spacing="1" text-anchor="middle" class="txt-badge-backend">DATA ACCESS LAYER</text>
+      <text x="805" y="744" font-size="20" font-weight="700" text-anchor="middle" class="txt-primary">SQLAlchemy ORM</text>
+      <text x="805" y="780" font-size="14" text-anchor="middle" class="txt-muted">models.py · database.py (Schema Sync)</text>
+
+      <!-- ================= TIER 3 COMPONENTS ================= -->
+      <!-- Box 3.1: Offline Batch Importer -->
+      <rect x="1216" y="150" width="308" height="182" rx="16" class="node-offline" stroke-dasharray="7 5" stroke-width="2" />
+      <text x="1370" y="182" font-size="12" font-weight="700" letter-spacing="1" text-anchor="middle" class="txt-badge-offline">RUN ONCE PER EXAM YEAR</text>
+      <text x="1370" y="214" font-size="20" font-weight="700" text-anchor="middle" class="txt-primary">Offline Batch Importer</text>
+      <text x="1370" y="256" font-size="14.5" text-anchor="middle" class="txt-muted">24 MOEX PDFs → Classifier</text>
+      <text x="1370" y="284" font-size="14.5" text-anchor="middle" class="txt-muted">Filters 70 Qs → 650 Curated</text>
+
+      <!-- Arrow: Offline Importer -> SQLite -->
+      <line x1="1370" y1="332" x2="1370" y2="408" class="line-offline" stroke-width="2.5" marker-end="url(#arrow-offline)" />
+      <rect x="1280" y="356" width="180" height="28" rx="14" class="pill-bg-offline" stroke-width="1.5" />
+      <text x="1370" y="374" font-size="12.5" font-weight="700" text-anchor="middle" class="txt-pill-offline">Bulk INSERT 650 Qs</text>
+
+      <!-- Box 3.2: SQLite Database -->
+      <rect x="1216" y="416" width="308" height="396" rx="16" class="node-db" stroke-width="2.5" />
+      <text x="1370" y="448" font-size="12" font-weight="700" letter-spacing="1" text-anchor="middle" class="txt-accent-db">PERSISTENT DATABASE</text>
+      <text x="1370" y="478" font-size="20" font-weight="700" text-anchor="middle" class="txt-primary">SQLite (studioquest.db)</text>
+
+      <rect x="1236" y="504" width="268" height="86" rx="12" class="node-db-table" stroke-width="1.5" />
+      <text x="1370" y="536" font-size="15.5" font-weight="700" text-anchor="middle" class="txt-accent-db">projects</text>
+      <text x="1370" y="564" font-size="13" text-anchor="middle" class="txt-muted">typology · material · start_date</text>
+
+      <rect x="1236" y="606" width="268" height="86" rx="12" class="node-db-table" stroke-width="1.5" />
+      <text x="1370" y="638" font-size="15.5" font-weight="700" text-anchor="middle" class="txt-accent-db">questions (650 items)</text>
+      <text x="1370" y="666" font-size="13" text-anchor="middle" class="txt-muted">phases · material · official answer</text>
+
+      <rect x="1236" y="708" width="268" height="86" rx="12" class="node-db-table" stroke-width="1.5" />
+      <text x="1370" y="740" font-size="15.5" font-weight="700" text-anchor="middle" class="txt-accent-db">user_question_history</text>
+      <text x="1370" y="768" font-size="13" text-anchor="middle" class="txt-muted">seen · cycle_seen · wrong_count</text>
+
+      <!-- ================= CROSS-TIER COMMUNICATION ARROWS ================= -->
+      <!-- Tier 1 <-> Tier 2 -->
+      <line x1="384" y1="192" x2="608" y2="192" class="line-online" stroke-width="2.5" marker-end="url(#arrow-end)" />
+      <rect x="407" y="178" width="186" height="28" rx="14" class="pill-bg" stroke-width="1.5" />
+      <text x="500" y="196" font-size="12" font-weight="700" text-anchor="middle" class="txt-pill">POST /syllabus/parse</text>
+
+      <line x1="392" y1="252" x2="608" y2="252" class="line-online" stroke-width="2.5" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" />
+      <rect x="407" y="238" width="186" height="28" rx="14" class="pill-bg" stroke-width="1.5" />
+      <text x="500" y="256" font-size="12" font-weight="700" text-anchor="middle" class="txt-pill">/api/projects (JSON)</text>
+
+      <line x1="392" y1="312" x2="608" y2="312" class="line-online" stroke-width="2.5" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" />
+      <rect x="407" y="298" width="186" height="28" rx="14" class="pill-bg" stroke-width="1.5" />
+      <text x="500" y="316" font-size="12" font-weight="700" text-anchor="middle" class="txt-pill">/api/quest/* (JSON)</text>
+
+      <!-- Tier 2 <-> Tier 3 -->
+      <line x1="1002" y1="746" x2="1208" y2="746" class="line-online" stroke-width="2.5" marker-start="url(#arrow-start)" marker-end="url(#arrow-end)" />
+      <rect x="1025" y="732" width="160" height="28" rx="14" class="pill-bg" stroke-width="1.5" />
+      <text x="1105" y="750" font-size="12" font-weight="700" text-anchor="middle" class="txt-pill">SQL (READ / WRITE)</text>
+    </svg>
+  </div>
+
+  <script>
+    const THEMES = {
+      dark: `
+        .bg-canvas { fill: #0f172a; }
+        .txt-title { fill: #f8fafc; }
+        .txt-subtitle { fill: #94a3b8; }
+        .tier-client { fill: #0c4a6e; fill-opacity: 0.22; stroke: #0284c7; }
+        .tier-server { fill: #1e1b4b; fill-opacity: 0.28; stroke: #4f46e5; }
+        .tier-data { fill: #064e3b; fill-opacity: 0.22; stroke: #059669; }
+        .txt-tier-client { fill: #38bdf8; }
+        .txt-tier-server { fill: #818cf8; }
+        .txt-tier-data { fill: #34d399; }
+        .node-client { fill: #1e293b; stroke: #38bdf8; }
+        .subcard-client { fill: #0f172a; stroke: #0369a1; }
+        .node-storage { fill: #1e293b; stroke: #f59e0b; }
+        .node-backend { fill: #1e293b; stroke: #6366f1; }
+        .subcard-backend { fill: #0f172a; stroke: #4f46e5; }
+        .node-offline { fill: #1e293b; stroke: #a78bfa; }
+        .node-db { fill: #0f172a; stroke: #10b981; }
+        .node-db-table { fill: #1e293b; stroke: #34d399; }
+        .txt-primary { fill: #f8fafc; }
+        .txt-muted { fill: #cbd5e1; }
+        .txt-badge-client { fill: #38bdf8; }
+        .txt-badge-storage { fill: #fbbf24; }
+        .txt-badge-backend { fill: #818cf8; }
+        .txt-badge-offline { fill: #c4b5fd; }
+        .txt-accent-db { fill: #34d399; }
+        .line-online { stroke: #94a3b8; }
+        .line-offline { stroke: #a78bfa; }
+        .arrow-head { fill: #94a3b8; }
+        .arrow-head-offline { fill: #a78bfa; }
+        .pill-bg { fill: #0f172a; stroke: #475569; }
+        .pill-bg-offline { fill: #1e1b4b; stroke: #a78bfa; }
+        .txt-pill { fill: #e2e8f0; }
+        .txt-pill-offline { fill: #ede9fe; }
+      `,
+      light: `
+        .bg-canvas { fill: #ffffff; }
+        .txt-title { fill: #0f172a; }
+        .txt-subtitle { fill: #475569; }
+        .tier-client { fill: #f0f9ff; stroke: #7dd3fc; }
+        .tier-server { fill: #eef2ff; stroke: #a5b4fc; }
+        .tier-data { fill: #ecfdf5; stroke: #6ee7b7; }
+        .txt-tier-client { fill: #0369a1; }
+        .txt-tier-server { fill: #4338ca; }
+        .txt-tier-data { fill: #047857; }
+        .node-client { fill: #ffffff; stroke: #0284c7; }
+        .subcard-client { fill: #f0f9ff; stroke: #bae6fd; }
+        .node-storage { fill: #fffbeb; stroke: #d97706; }
+        .node-backend { fill: #ffffff; stroke: #4f46e5; }
+        .subcard-backend { fill: #f8fafc; stroke: #cbd5e1; }
+        .node-offline { fill: #ffffff; stroke: #7c3aed; }
+        .node-db { fill: #ffffff; stroke: #059669; }
+        .node-db-table { fill: #f0fdf4; stroke: #10b981; }
+        .txt-primary { fill: #0f172a; }
+        .txt-muted { fill: #475569; }
+        .txt-badge-client { fill: #0284c7; }
+        .txt-badge-storage { fill: #b45309; }
+        .txt-badge-backend { fill: #4338ca; }
+        .txt-badge-offline { fill: #6d28d9; }
+        .txt-accent-db { fill: #047857; }
+        .line-online { stroke: #475569; }
+        .line-offline { stroke: #6d28d9; }
+        .arrow-head { fill: #475569; }
+        .arrow-head-offline { fill: #6d28d9; }
+        .pill-bg { fill: #ffffff; stroke: #cbd5e1; }
+        .pill-bg-offline { fill: #f5f3ff; stroke: #a78bfa; }
+        .txt-pill { fill: #1e293b; }
+        .txt-pill-offline { fill: #5b21b6; }
+      `
+    };
+
+    let currentTheme = "light";
+
+    function applyTheme(mode) {
+      currentTheme = mode;
+      document.getElementById("svg-theme-style").textContent = THEMES[mode];
+      document.getElementById("btn-theme").textContent =
+        mode === "light" ? "Switch to Dark Slide Theme" : "Switch to Light Slide Theme";
+    }
+
+    function toggleTheme() {
+      applyTheme(currentTheme === "light" ? "dark" : "light");
+    }
+
+    function getSerializedSVG() {
+      const svg = document.getElementById("arch-svg");
+      const serializer = new XMLSerializer();
+      return serializer.serializeToString(svg);
+    }
+
+    function downloadSVG() {
+      const svgData = getSerializedSVG();
+      const blob = new Blob([svgData], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `StudioQuest_Item3_Architecture_16x9_${currentTheme}.svg`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function downloadPNG() {
+      const svgData = getSerializedSVG();
+      const svgBlob = new Blob([svgData], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 3200;
+        canvas.height = 1800;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, 3200, 1800);
+        URL.revokeObjectURL(url);
+        canvas.toBlob((pngBlob) => {
+          const pngUrl = URL.createObjectURL(pngBlob);
+          const a = document.createElement("a");
+          a.href = pngUrl;
+          a.download = `StudioQuest_Item3_Architecture_16x9_${currentTheme}.png`;
+          a.click();
+          URL.revokeObjectURL(pngUrl);
+        }, "image/png");
+      };
+      img.src = url;
+    }
+
+    applyTheme("light");
+  </script>
+</body>
+</html>

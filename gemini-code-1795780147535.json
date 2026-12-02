@@ -1,0 +1,25 @@
+{
+  "status": "success",
+  "project_id": "ntust_coliving_01",
+  "title": "中山青年共享公寓設計",
+  "week": 4,
+  "phase": "S3_Plan",
+  "total_questions": 5,
+  "questions": [
+    {
+      "id": "110-BL-23",
+      "quest_role": "Current_Phase_Focus",
+      "subject": "營建法規與實務",
+      "stem": "防火構造建築物內挑空部分之區劃分隔規定，何者得不受1小時防火時效限制？...",
+      "options": {
+        "A": "連跨4層且面積<=1500m2",
+        "B": "連跨4層且面積<=2000m2",
+        "C": "連跨3層且面積<=1500m2",
+        "D": "連跨3層且面積<=2000m2"
+      },
+      "answer": "C",
+      "law_code_ref": "建築技術規則設計施工編第 79-2 條",
+      "design_tip": "大廳挑空若連跨超過3層或>1500m2，周圍必須做挑空防火區劃..."
+    }
+  ]
+}
