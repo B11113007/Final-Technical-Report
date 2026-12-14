@@ -46,7 +46,7 @@ def _ensure_columns(table_name: str, required_columns: dict[str, str]):
 
 
 def ensure_project_columns():
-    """Safely add Step 1/3/Cloud Auth columns to existing projects table if missing."""
+    """Safely add Step 1/3/Cloud Auth and per-project progress columns to projects."""
     _ensure_columns(
         "projects",
         {
@@ -55,6 +55,9 @@ def ensure_project_columns():
             "structural_material": "TEXT NOT NULL DEFAULT 'ALL'",
             "start_week": "INTEGER NOT NULL DEFAULT 1",
             "start_date": "TEXT",
+            "project_xp": "INTEGER NOT NULL DEFAULT 0",
+            "project_streak": "INTEGER NOT NULL DEFAULT 0",
+            "last_completed_date": "TEXT",
         },
     )
 
@@ -93,11 +96,12 @@ def ensure_classroom_member_columns():
 
 
 def ensure_saved_question_columns():
-    """Safely add classroom_id isolation column to saved_questions."""
+    """Safely add classroom_id and project_id isolation columns to saved_questions."""
     _ensure_columns(
         "saved_questions",
         {
             "classroom_id": "TEXT",
+            "project_id": "TEXT",
         },
     )
 

@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 import sys
 import uuid
 from fastapi.testclient import TestClient
@@ -5,6 +6,7 @@ from fastapi.testclient import TestClient
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8")
 
+from auth import get_taipei_today_str
 from database import SessionLocal
 from main import app
 from models import (
@@ -29,8 +31,16 @@ def test_frontend_clean_and_zero_localstorage():
         "Weakest Exam Subject",
         "Curated Live Bank",
         "Error Rate by Design Phase",
+        "published Set #",
+        "Published fresh Set #",
     ):
         assert deleted_label not in html, f"Deleted label still present in UI: {deleted_label}"
+    for required_label in (
+        "Published successfully!",
+        "Extra Class Practice",
+        "Target Classroom",
+    ):
+        assert required_label in html, f"Required UI label missing: {required_label}"
 
 
 def test_demo_accounts_and_auth_guards():
@@ -270,9 +280,126 @@ def test_classroom_isolation_uniform_quest_and_analytics():
         db.close()
 
 
+def test_delete_classroom_and_multiple_extra_practice_projects():
+    suffix = uuid.uuid4().hex[:6]
+    t_client = TestClient(app)
+    s_client = TestClient(app)
+
+    rt = t_client.post(
+        "/api/auth/register",
+        json={"username": f"tdel_{suffix}@test.edu", "password": "pass1234", "display_name": "Prof Del", "role": "teacher"},
+    )
+    assert rt.status_code == 200
+    t_id = rt.json()["user"]["id"]
+
+    rs = s_client.post(
+        "/api/auth/register",
+        json={"username": f"sproj_{suffix}@test.edu", "password": "pass1234", "display_name": "Stu Multi", "role": "student"},
+    )
+    assert rs.status_code == 200
+    s_id = rs.json()["user"]["id"]
+    proj1_id = rs.json()["active_project"]["id"]
+
+    # Teacher creates classroom -> student cannot delete (403) -> teacher deletes (200) -> 404 after
+    c_res = t_client.post(
+        "/api/classrooms",
+        json={"name": f"Temp Studio {suffix}", "typology_primary": "H2", "structural_material": "RC"},
+    )
+    assert c_res.status_code == 200
+    cls_id = c_res.json()["id"]
+    cls_proj_id = c_res.json()["project"]["id"]
+    assert s_client.post("/api/classrooms/join", json={"join_code": c_res.json()["join_code"]}).status_code == 200
+
+    assert s_client.delete(f"/api/classrooms/{cls_id}").status_code == 403
+    del_cls = t_client.delete(f"/api/classrooms/{cls_id}")
+    assert del_cls.status_code == 200 and del_cls.json()["status"] == "deleted"
+    assert t_client.get(f"/api/classrooms/{cls_id}/analytics").status_code == 404
+    assert all(c["id"] != cls_id for c in s_client.get("/api/classrooms").json()["classrooms"])
+
+    # Student creates custom Extra Class Practice project #2 (create_new=True)
+    p2_res = s_client.post(
+        "/api/projects",
+        json={
+            "create_new": True,
+            "title": "Seismic Steel Prep",
+            "typology_primary": "B4",
+            "structural_material": "Steel",
+            "total_weeks": 8,
+            "current_week": 2,
+        },
+    )
+    assert p2_res.status_code == 200, p2_res.text
+    proj2_id = p2_res.json()["id"]
+    assert proj2_id != proj1_id
+    assert p2_res.json()["day_in_week"] == 1
+    assert p2_res.json()["project_streak"] == 0
+
+    # Set proj1 start_date = 3 days ago -> independent Day 4 vs proj2 Day 1
+    today_dt = date.fromisoformat(get_taipei_today_str())
+    db = SessionLocal()
+    try:
+        p1_row = db.get(Project, proj1_id)
+        p1_row.start_date = (today_dt - timedelta(days=3)).isoformat()
+        db.commit()
+    finally:
+        db.close()
+
+    proj_list = s_client.get("/api/projects").json()["projects"]
+    p1_data = next(p for p in proj_list if p["id"] == proj1_id)
+    p2_data = next(p for p in proj_list if p["id"] == proj2_id)
+    assert p1_data["day_in_week"] == 4
+    assert p2_data["day_in_week"] == 1
+
+    # Renaming proj1 preserves start_date -> still Day 4
+    ren_res = s_client.patch(f"/api/projects/{proj1_id}", json={"title": "Renamed Waterfront Pavilion"})
+    assert ren_res.status_code == 200
+    assert ren_res.json()["title"] == "Renamed Waterfront Pavilion"
+    assert ren_res.json()["day_in_week"] == 4
+
+    # Completing quest & bookmarking on proj1 leaves proj2 XP, streak, and bookmarks isolated at 0
+    pq1 = s_client.post("/api/quest/assemble", json={"project_id": proj1_id, "week": 1}).json()["questions"]
+    sub1 = s_client.post(
+        "/api/quest/submit",
+        json={
+            "quest_id": f"q_{proj1_id}",
+            "project_id": proj1_id,
+            "results": [{"question_id": q["id"], "selected_index": q["correct_index"]} for q in pq1],
+        },
+    ).json()
+    assert sub1["project_xp"] == 100
+    assert sub1["project_streak"] == 1
+    assert s_client.post(f"/api/saved-questions/{pq1[0]['id']}?project_id={proj1_id}").status_code == 200
+
+    proj_list_after = s_client.get("/api/projects").json()["projects"]
+    p1_after = next(p for p in proj_list_after if p["id"] == proj1_id)
+    p2_after = next(p for p in proj_list_after if p["id"] == proj2_id)
+    assert p1_after["project_xp"] == 100 and p1_after["project_streak"] == 1
+    assert p2_after["project_xp"] == 0 and p2_after["project_streak"] == 0
+    assert len(s_client.get(f"/api/saved-questions?project_id={proj1_id}").json()["items"]) == 1
+    assert len(s_client.get(f"/api/saved-questions?project_id={proj2_id}").json()["items"]) == 0
+
+    # Switch active project & delete proj2
+    assert s_client.post(f"/api/projects/{proj1_id}/activate").status_code == 200
+    assert s_client.delete(f"/api/projects/{proj2_id}").status_code == 200
+    assert all(p["id"] != proj2_id for p in s_client.get("/api/projects").json()["projects"])
+
+    # Cleanup remaining synthetic user records
+    db = SessionLocal()
+    try:
+        db.query(UserQuestionHistory).filter(UserQuestionHistory.user_id.in_([t_id, s_id])).delete(synchronize_session=False)
+        db.query(SavedQuestion).filter(SavedQuestion.user_id.in_([t_id, s_id])).delete(synchronize_session=False)
+        db.query(UserSession).filter(UserSession.user_id.in_([t_id, s_id])).delete(synchronize_session=False)
+        db.query(Project).filter(Project.id.in_([proj1_id, proj2_id, cls_proj_id])).delete(synchronize_session=False)
+        db.query(User).filter(User.id.in_([t_id, s_id])).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
+
+
 if __name__ == "__main__":
     test_frontend_clean_and_zero_localstorage()
     test_demo_accounts_and_auth_guards()
     test_per_tab_isolated_bearer_sessions()
     test_classroom_isolation_uniform_quest_and_analytics()
+    test_delete_classroom_and_multiple_extra_practice_projects()
     print("ALL CLASSROOM ISOLATION, UNIFORM DAILY QUEST & SUBMISSION ANALYTICS TESTS PASSED!")

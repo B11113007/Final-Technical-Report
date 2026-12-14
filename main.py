@@ -89,12 +89,50 @@ def compute_effective_week(project: Project, today: Optional[date] = None) -> in
     return min(total_weeks, max(1, project.current_week or 1))
 
 
+def compute_day_in_week(start_date_str: Optional[str], today_str: Optional[str] = None) -> int:
+    """Compute independent Day-in-Week (1..7) from a project's start_date."""
+    ref_str = today_str or get_taipei_today_str()
+    try:
+        today_dt = date.fromisoformat(ref_str)
+    except ValueError:
+        today_dt = date.today()
+    start_dt = today_dt
+    if start_date_str:
+        try:
+            start_dt = date.fromisoformat(start_date_str)
+        except ValueError:
+            start_dt = today_dt
+    elapsed_days = max(0, (today_dt - start_dt).days)
+    return (elapsed_days % 7) + 1
+
+
+def _list_personal_projects(db: Session, user: User) -> list[Project]:
+    """List a student's Extra Class Practice projects, excluding classroom-assigned projects."""
+    cls_proj_ids = {
+        c.project_id for c in db.query(Classroom.project_id).all() if c.project_id
+    }
+    rows = (
+        db.query(Project)
+        .filter(Project.owner_id == user.id)
+        .order_by(Project.created_at.asc())
+        .all()
+    )
+    return [p for p in rows if p.id not in cls_proj_ids]
+
+
 def _serialize_project(project: Project) -> ProjectOut:
     raw_features = json.loads(project.features) if project.features else {}
     features = ProjectFeatures(**raw_features)
+    today_str = get_taipei_today_str()
     effective_week = compute_effective_week(project)
     total_weeks = project.total_weeks or 8
     feature_flags = [k for k, v in features.model_dump().items() if v]
+    start_date_val = project.start_date or today_str
+    eff_streak = get_effective_streak_from_values(
+        int(project.project_streak or 0),
+        project.last_completed_date,
+        today_str,
+    )
     return ProjectOut(
         id=project.id,
         title=project.title,
@@ -105,26 +143,42 @@ def _serialize_project(project: Project) -> ProjectOut:
         total_weeks=total_weeks,
         current_week=project.current_week,
         start_week=project.start_week or 1,
-        start_date=project.start_date or date.today().isoformat(),
+        start_date=start_date_val,
         effective_week=effective_week,
         phase=get_phase_for_week(effective_week, total_weeks),
         features=features,
         feature_flags=feature_flags,
+        project_xp=int(project.project_xp or 0),
+        project_streak=eff_streak,
+        last_completed_date=project.last_completed_date,
+        completed_today=project.last_completed_date == today_str,
+        day_in_week=compute_day_in_week(start_date_val, today_str),
     )
 
 
 def _serialize_user_me(db: Session, user: User) -> dict:
     """Build authenticated user profile payload from personal cloud database state."""
     today_str = get_taipei_today_str()
-    project = db.get(Project, user.active_project_id) if user.active_project_id else None
-    if project is None:
-        project = db.query(Project).filter(Project.owner_id == user.id).first()
+    personal_projects = _list_personal_projects(db, user)
+    personal_ids = {p.id for p in personal_projects}
+    project = (
+        db.get(Project, user.active_project_id)
+        if user.active_project_id and user.active_project_id in personal_ids
+        else None
+    )
+    if project is None and personal_projects:
+        project = personal_projects[0]
+    saved_query = db.query(SavedQuestion).filter(
+        SavedQuestion.user_id == user.id,
+        SavedQuestion.classroom_id.is_(None),
+    )
+    if project is not None:
+        saved_query = saved_query.filter(
+            (SavedQuestion.project_id == project.id) | (SavedQuestion.project_id.is_(None))
+        )
     saved_ids = [
         r.question_id
-        for r in db.query(SavedQuestion)
-        .filter(SavedQuestion.user_id == user.id, SavedQuestion.classroom_id.is_(None))
-        .order_by(SavedQuestion.created_at.desc())
-        .all()
+        for r in saved_query.order_by(SavedQuestion.created_at.desc()).all()
     ]
     return {
         "user": {
@@ -139,6 +193,7 @@ def _serialize_user_me(db: Session, user: User) -> dict:
             "active_project_id": project.id if project else user.active_project_id,
         },
         "active_project": _serialize_project(project).model_dump() if project else None,
+        "projects": [_serialize_project(p).model_dump() for p in personal_projects],
         "saved_question_ids": saved_ids,
     }
 
@@ -371,16 +426,19 @@ def _assert_classroom_access(db: Session, classroom_id: str, user: User) -> Clas
 @app.get("/api/saved-questions")
 def list_saved_questions(
     classroom_id: Optional[str] = Query(None),
+    project_id: Optional[str] = Query(None),
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
-    """Return bookmarked questions strictly scoped to Personal (None) or a Classroom."""
+    """Return bookmarked questions strictly scoped to a Classroom or Personal Project."""
     query = db.query(SavedQuestion).filter(SavedQuestion.user_id == user.id)
     if classroom_id:
         _assert_classroom_access(db, classroom_id, user)
         query = query.filter(SavedQuestion.classroom_id == classroom_id)
     else:
         query = query.filter(SavedQuestion.classroom_id.is_(None))
+        if project_id:
+            query = query.filter(SavedQuestion.project_id == project_id)
 
     saved_rows = query.order_by(SavedQuestion.created_at.desc()).all()
     if not saved_rows:
@@ -395,6 +453,7 @@ def list_saved_questions(
             serialized = _serialize_question(q, q.slot_role or "Saved_Review")
             serialized["saved_at"] = row.created_at.isoformat() if row.created_at else None
             serialized["classroom_id"] = row.classroom_id
+            serialized["project_id"] = row.project_id
             items.append(serialized)
     return {"items": items}
 
@@ -403,10 +462,11 @@ def list_saved_questions(
 def save_question_bookmark(
     question_id: str,
     classroom_id: Optional[str] = Query(None),
+    project_id: Optional[str] = Query(None),
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
-    """Bookmark an exam question strictly inside Personal or Classroom scope."""
+    """Bookmark an exam question strictly inside Personal Project or Classroom scope."""
     q = db.get(Question, question_id)
     if not q:
         raise HTTPException(status_code=404, detail=f"Question '{question_id}' not found.")
@@ -415,26 +475,45 @@ def save_question_bookmark(
         SavedQuestion.user_id == user.id,
         SavedQuestion.question_id == question_id,
     )
+    effective_project_id = None
     if classroom_id:
         _assert_classroom_access(db, classroom_id, user)
         query = query.filter(SavedQuestion.classroom_id == classroom_id)
     else:
         query = query.filter(SavedQuestion.classroom_id.is_(None))
+        effective_project_id = project_id
+        if effective_project_id:
+            query = query.filter(SavedQuestion.project_id == effective_project_id)
+        else:
+            query = query.filter(SavedQuestion.project_id.is_(None))
 
     if not query.first():
-        db.add(SavedQuestion(user_id=user.id, question_id=question_id, classroom_id=classroom_id))
+        db.add(
+            SavedQuestion(
+                user_id=user.id,
+                question_id=question_id,
+                classroom_id=classroom_id,
+                project_id=effective_project_id,
+            )
+        )
         db.commit()
-    return {"status": "saved", "question_id": question_id, "classroom_id": classroom_id}
+    return {
+        "status": "saved",
+        "question_id": question_id,
+        "classroom_id": classroom_id,
+        "project_id": effective_project_id,
+    }
 
 
 @app.delete("/api/saved-questions/{question_id}")
 def delete_question_bookmark(
     question_id: str,
     classroom_id: Optional[str] = Query(None),
+    project_id: Optional[str] = Query(None),
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
-    """Remove a bookmarked exam question from Personal or Classroom scope."""
+    """Remove a bookmarked exam question from Personal Project or Classroom scope."""
     query = db.query(SavedQuestion).filter(
         SavedQuestion.user_id == user.id,
         SavedQuestion.question_id == question_id,
@@ -443,9 +522,16 @@ def delete_question_bookmark(
         query = query.filter(SavedQuestion.classroom_id == classroom_id)
     else:
         query = query.filter(SavedQuestion.classroom_id.is_(None))
+        if project_id:
+            query = query.filter(SavedQuestion.project_id == project_id)
     query.delete()
     db.commit()
-    return {"status": "removed", "question_id": question_id, "classroom_id": classroom_id}
+    return {
+        "status": "removed",
+        "question_id": question_id,
+        "classroom_id": classroom_id,
+        "project_id": project_id,
+    }
 
 
 # =============================================================================
@@ -505,27 +591,44 @@ async def parse_syllabus(
     )
 
 
+@app.get("/api/projects")
+def list_my_projects(
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """List all Extra Class Practice projects owned by the authenticated user."""
+    personal_projects = _list_personal_projects(db, user)
+    return {
+        "active_project_id": user.active_project_id,
+        "projects": [_serialize_project(p).model_dump() for p in personal_projects],
+    }
+
+
 @app.post("/api/projects", response_model=ProjectOut)
 def create_or_confirm_project(
     payload: ProjectCreateRequest,
     user: Optional[User] = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
-    """Create or update a personal project manually or from a confirmed PDF draft."""
-    project_id = payload.id or (user.active_project_id if user and user.active_project_id else f"proj_{uuid.uuid4().hex[:8]}")
+    """Create a new Extra Practice project (create_new=True) or update an existing personal project."""
     effective_current = min(payload.current_week, payload.total_weeks)
     today_str = get_taipei_today_str()
     features_json = json.dumps(payload.features.model_dump(), ensure_ascii=False)
 
-    existing = db.get(Project, project_id)
-    if existing:
-        if user and existing.owner_id and existing.owner_id != user.id:
+    if payload.create_new:
+        project_id = f"proj_{uuid.uuid4().hex[:8]}"
+        existing = None
+    else:
+        project_id = payload.id or (user.active_project_id if user and user.active_project_id else f"proj_{uuid.uuid4().hex[:8]}")
+        existing = db.get(Project, project_id)
+        if existing and user and existing.owner_id and existing.owner_id != user.id:
             project_id = f"proj_{uuid.uuid4().hex[:8]}"
             existing = None
 
     if existing:
         if user and not existing.owner_id:
             existing.owner_id = user.id
+        week_changed = effective_current != existing.current_week
         existing.title = payload.title
         existing.country = payload.country
         existing.typology_primary = payload.typology_primary
@@ -533,8 +636,9 @@ def create_or_confirm_project(
         existing.structural_material = payload.structural_material
         existing.total_weeks = payload.total_weeks
         existing.current_week = effective_current
-        existing.start_week = effective_current
-        existing.start_date = today_str
+        if week_changed or not existing.start_date:
+            existing.start_week = effective_current
+            existing.start_date = today_str
         existing.features = features_json
         if user:
             user.active_project_id = existing.id
@@ -555,6 +659,9 @@ def create_or_confirm_project(
         start_week=effective_current,
         start_date=today_str,
         features=features_json,
+        project_xp=0,
+        project_streak=0,
+        last_completed_date=None,
     )
     db.add(new_project)
     if user:
@@ -562,6 +669,65 @@ def create_or_confirm_project(
     db.commit()
     db.refresh(new_project)
     return _serialize_project(new_project)
+
+
+@app.post("/api/projects/{project_id}/activate", response_model=ProjectOut)
+def activate_project(
+    project_id: str,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Switch the student's active Extra Class Practice project."""
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found.")
+    if project.owner_id and project.owner_id != user.id:
+        raise HTTPException(status_code=403, detail="You do not own this project.")
+    is_cls_proj = db.query(Classroom).filter(Classroom.project_id == project_id).first() is not None
+    if is_cls_proj:
+        raise HTTPException(status_code=400, detail="Classroom projects belong to Classroom Space.")
+    user.active_project_id = project.id
+    db.commit()
+    db.refresh(project)
+    return _serialize_project(project)
+
+
+@app.delete("/api/projects/{project_id}")
+def delete_personal_project(
+    project_id: str,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Delete an Extra Class Practice project owned by the current student."""
+    project = db.get(Project, project_id)
+    if not project:
+        raise HTTPException(status_code=404, detail=f"Project '{project_id}' not found.")
+    if project.owner_id != user.id:
+        raise HTTPException(status_code=403, detail="You do not own this project.")
+    if db.query(Classroom).filter(Classroom.project_id == project_id).first():
+        raise HTTPException(status_code=400, detail="Cannot delete an instructor-assigned classroom project here.")
+
+    db.query(UserQuestionHistory).filter(
+        UserQuestionHistory.user_id == user.id,
+        UserQuestionHistory.project_id == project_id,
+    ).delete(synchronize_session=False)
+    db.query(SavedQuestion).filter(
+        SavedQuestion.user_id == user.id,
+        SavedQuestion.classroom_id.is_(None),
+        SavedQuestion.project_id == project_id,
+    ).delete(synchronize_session=False)
+    db.delete(project)
+    db.flush()
+
+    remaining = _list_personal_projects(db, user)
+    if user.active_project_id == project_id:
+        user.active_project_id = remaining[0].id if remaining else None
+    db.commit()
+    return {
+        "status": "deleted",
+        "project_id": project_id,
+        "active_project_id": user.active_project_id,
+    }
 
 
 @app.get("/api/projects/{project_id}", response_model=ProjectOut)
@@ -730,24 +896,50 @@ def submit_quest(
     total_xp = xp_earned
     streak_count = 0
     streak_incremented = False
+    today_str = get_taipei_today_str()
 
     if user is not None:
         user.xp = int(user.xp or 0) + xp_earned
         total_xp = user.xp
-        streak_count, streak_incremented = update_user_streak(user, get_taipei_today_str())
+        streak_count, streak_incremented = update_user_streak(user, today_str)
 
-    if effective_user_id or user is not None:
+    project_xp = xp_earned
+    project_streak = 0
+    project_streak_incremented = False
+    proj_obj = db.get(Project, proj_id) if proj_id else None
+    is_cls_proj = (
+        db.query(Classroom).filter(Classroom.project_id == proj_id).first() is not None
+        if proj_id
+        else False
+    )
+    if proj_obj is not None and not is_cls_proj:
+        proj_obj.project_xp = int(proj_obj.project_xp or 0) + xp_earned
+        project_xp = proj_obj.project_xp
+        next_ps, next_pd, project_streak_incremented = compute_next_streak(
+            proj_obj.project_streak,
+            proj_obj.last_completed_date,
+            today_str,
+        )
+        proj_obj.project_streak = next_ps
+        proj_obj.last_completed_date = next_pd
+        project_streak = next_ps
+
+    if effective_user_id or user is not None or proj_obj is not None:
         db.commit()
 
     return {
         "status": "success",
         "quest_id": payload.quest_id,
+        "project_id": proj_id,
         "saved_count": len(graded_results),
         "correct_count": correct_count,
         "xp_earned": xp_earned,
         "total_xp": total_xp,
         "streak_count": streak_count,
         "streak_incremented": streak_incremented,
+        "project_xp": project_xp,
+        "project_streak": project_streak,
+        "project_streak_incremented": project_streak_incremented,
     }
 
 
@@ -1016,6 +1208,42 @@ def list_my_classrooms(
             else []
         )
     return {"classrooms": [_serialize_classroom_summary(db, c) for c in rows]}
+
+
+@app.delete("/api/classrooms/{classroom_id}")
+def delete_classroom(
+    classroom_id: str,
+    teacher: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+):
+    """Instructor-only endpoint to delete a classroom and cascade its cohort records."""
+    classroom = db.get(Classroom, classroom_id)
+    if not classroom:
+        raise HTTPException(status_code=404, detail="Classroom not found.")
+    if classroom.teacher_id != teacher.id:
+        raise HTTPException(status_code=403, detail="Only the owning instructor can delete this classroom.")
+
+    cls_proj_id = classroom.project_id
+    db.query(ClassroomSubmission).filter(ClassroomSubmission.classroom_id == classroom_id).delete(synchronize_session=False)
+    db.query(ClassroomDailyQuest).filter(ClassroomDailyQuest.classroom_id == classroom_id).delete(synchronize_session=False)
+    db.query(ClassroomMember).filter(ClassroomMember.classroom_id == classroom_id).delete(synchronize_session=False)
+    db.query(SavedQuestion).filter(SavedQuestion.classroom_id == classroom_id).delete(synchronize_session=False)
+    db.delete(classroom)
+    db.flush()
+
+    if cls_proj_id:
+        still_used = db.query(Classroom).filter(Classroom.project_id == cls_proj_id).first()
+        if not still_used:
+            db.query(UserQuestionHistory).filter(UserQuestionHistory.project_id == cls_proj_id).delete(synchronize_session=False)
+            db.query(User).filter(User.active_project_id == cls_proj_id).update(
+                {"active_project_id": None}, synchronize_session=False
+            )
+            cls_proj = db.get(Project, cls_proj_id)
+            if cls_proj:
+                db.delete(cls_proj)
+
+    db.commit()
+    return {"status": "deleted", "classroom_id": classroom_id}
 
 
 @app.post("/api/classrooms/join")

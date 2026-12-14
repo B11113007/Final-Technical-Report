@@ -32,7 +32,7 @@ class UserSession(Base):
 
 
 class SavedQuestion(Base):
-    """Per-user bookmarked questions strictly isolated between Personal (None) & Classroom."""
+    """Per-user bookmarked questions strictly isolated between Personal Projects & Classrooms."""
 
     __tablename__ = "saved_questions"
 
@@ -40,6 +40,7 @@ class SavedQuestion(Base):
     user_id = Column(Text, nullable=False, index=True)
     question_id = Column(Text, nullable=False, index=True)
     classroom_id = Column(Text, nullable=True, index=True)
+    project_id = Column(Text, nullable=True, index=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
@@ -123,6 +124,9 @@ class Project(Base):
     start_week = Column(Integer, default=1, nullable=False)
     start_date = Column(Text, default=lambda: date.today().isoformat(), nullable=True)
     features = Column(Text, nullable=False, default="{}")
+    project_xp = Column(Integer, nullable=False, default=0)
+    project_streak = Column(Integer, nullable=False, default=0)
+    last_completed_date = Column(Text, nullable=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 

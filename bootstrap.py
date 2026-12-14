@@ -220,6 +220,9 @@ def _seed_demo_accounts_and_classroom(db) -> None:
                 start_week=st["week"],
                 start_date=today_str,
                 features=default_features,
+                project_xp=st["xp"],
+                project_streak=st["streak_count"],
+                last_completed_date=st["last_completed_date"],
             )
         )
         db.add(
@@ -304,6 +307,22 @@ def _ensure_demo_classroom_daily_state(db) -> None:
             m.classroom_streak = dst
             m.last_completed_date = ddate
             changed_members = True
+
+    # Backfill independent personal project_xp / project_streak on demo student projects
+    demo_proj_defaults = {
+        "proj_demo_alex": ("usr_demo_student", 140, 2, yesterday_str),
+        "proj_demo_zheyi": ("usr_demo_zheyi", 200, 3, today_str),
+        "proj_demo_pinyu": ("usr_demo_pinyu", 80, 1, yesterday_str),
+        "proj_demo_weiting": ("usr_demo_weiting", 60, 0, (today_dt - timedelta(days=3)).isoformat()),
+    }
+    for pid, (_uid, pxp, pst, pdate) in demo_proj_defaults.items():
+        pobj = db.get(Project, pid)
+        if pobj and int(pobj.project_xp or 0) == 0 and pobj.last_completed_date is None:
+            pobj.project_xp = pxp
+            pobj.project_streak = pst
+            pobj.last_completed_date = pdate
+            changed_members = True
+
     if changed_members:
         db.commit()
 

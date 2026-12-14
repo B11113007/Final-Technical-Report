@@ -83,6 +83,7 @@ class ProjectCreateRequest(ProjectProfileBase):
     """Create or overwrite a project manually or after confirming a parsed PDF draft."""
 
     id: Optional[str] = Field(None, examples=["ntust_coliving_01"])
+    create_new: bool = False
 
 
 class ProjectUpdateRequest(BaseModel):
@@ -109,7 +110,7 @@ class ProjectUpdateRequest(BaseModel):
 
 
 class ProjectOut(ProjectProfileBase):
-    """Persisted project response with dynamically computed effective_week."""
+    """Persisted project response with dynamically computed effective_week & independent day/XP."""
 
     id: str
     start_week: int
@@ -117,6 +118,11 @@ class ProjectOut(ProjectProfileBase):
     effective_week: int
     phase: str
     feature_flags: List[str]
+    project_xp: int = 0
+    project_streak: int = 0
+    last_completed_date: Optional[str] = None
+    completed_today: bool = False
+    day_in_week: int = 1
 
 
 class RegisterRequest(BaseModel):
