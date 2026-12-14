@@ -13,7 +13,7 @@ from models import Classroom, ClassroomMember, Project, SavedQuestion, User, Use
 def test_zero_localstorage_in_frontend():
     html = open("frontend/index.html", encoding="utf-8").read()
     assert "localStorage" not in html, "frontend/index.html must not contain any localStorage reference!"
-    assert "sessionStorage" not in html, "frontend/index.html must not use browser sessionStorage!"
+    assert "studioquest_tab_token" in html, "frontend/index.html should isolate sessions per tab!"
 
 
 def test_demo_accounts_and_auth_guards():
@@ -181,8 +181,62 @@ def test_register_server_grading_bookmark_and_classroom_flow():
         db.close()
 
 
+def test_per_tab_isolated_bearer_sessions():
+    """Simulate two ordinary tabs inside the same Chrome browser using Bearer mode."""
+    shared_browser = TestClient(app)
+
+    t_login = shared_browser.post(
+        "/api/auth/login",
+        headers={"X-Auth-Mode": "bearer"},
+        json={"username": "teacher@studioquest.edu", "password": "demo1234"},
+    )
+    assert t_login.status_code == 200
+    assert "set-cookie" not in {k.lower() for k in t_login.headers.keys()}
+    teacher_token = t_login.json()["session_token"]
+
+    s_login = shared_browser.post(
+        "/api/auth/login",
+        headers={"X-Auth-Mode": "bearer"},
+        json={"username": "student@studioquest.edu", "password": "demo1234"},
+    )
+    assert s_login.status_code == 200
+    assert "set-cookie" not in {k.lower() for k in s_login.headers.keys()}
+    student_token = s_login.json()["session_token"]
+
+    # Tab 1 remains Teacher; Tab 2 remains Student
+    me_t = shared_browser.get("/api/auth/me", headers={"Authorization": f"Bearer {teacher_token}"})
+    me_s = shared_browser.get("/api/auth/me", headers={"Authorization": f"Bearer {student_token}"})
+    assert me_t.status_code == 200 and me_t.json()["user"]["role"] == "teacher"
+    assert me_s.status_code == 200 and me_s.json()["user"]["role"] == "student"
+
+    # Teacher tab retains analytics access; Student tab gets 403
+    assert shared_browser.get(
+        "/api/classrooms/cls_arch26/analytics",
+        headers={"Authorization": f"Bearer {teacher_token}"},
+    ).status_code == 200
+    assert shared_browser.get(
+        "/api/classrooms/cls_arch26/analytics",
+        headers={"Authorization": f"Bearer {student_token}"},
+    ).status_code == 403
+
+    # Logging out Student tab does NOT affect Teacher tab
+    assert shared_browser.post(
+        "/api/auth/logout",
+        headers={"Authorization": f"Bearer {student_token}"},
+    ).status_code == 200
+    assert shared_browser.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {student_token}"},
+    ).status_code == 401
+    assert shared_browser.get(
+        "/api/auth/me",
+        headers={"Authorization": f"Bearer {teacher_token}"},
+    ).status_code == 200
+
+
 if __name__ == "__main__":
     test_zero_localstorage_in_frontend()
     test_demo_accounts_and_auth_guards()
+    test_per_tab_isolated_bearer_sessions()
     test_register_server_grading_bookmark_and_classroom_flow()
-    print("ALL AUTH, ZERO-LOCALSTORAGE, SERVER-GRADING & CLASSROOM TESTS PASSED!")
+    print("ALL AUTH, ZERO-LOCALSTORAGE, PER-TAB BEARER, SERVER-GRADING & CLASSROOM TESTS PASSED!")

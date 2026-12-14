@@ -120,9 +120,37 @@
       return q.design_tip_error || (q.design_tip ? `Jury Trap: ${q.design_tip}` : "Review the relevant building code and construction details for this topic.");
     }
 
+    const TAB_SESSION_KEY = "studioquest_tab_token";
+
+    function getTabToken() {
+      try {
+        return sessionStorage.getItem(TAB_SESSION_KEY) || "";
+      } catch (e) {
+        return "";
+      }
+    }
+
+    function setTabToken(token) {
+      try {
+        if (token) sessionStorage.setItem(TAB_SESSION_KEY, token);
+      } catch (e) {}
+    }
+
+    function clearTabToken() {
+      try {
+        sessionStorage.removeItem(TAB_SESSION_KEY);
+      } catch (e) {}
+    }
+
     async function apiFetch(path, options = {}) {
+      const headers = new Headers(options.headers || {});
+      const token = getTabToken();
+      if (token && !headers.has("Authorization")) {
+        headers.set("Authorization", `Bearer ${token}`);
+      }
       return fetch(`${API_BASE}${path}`, {
         ...options,
+        headers,
         credentials: "include"
       });
     }
@@ -294,11 +322,16 @@
         setAuthChecking(true);
         try {
           await loadTypologies();
+          if (!getTabToken()) {
+            setCurrentUser(null);
+            return;
+          }
           const res = await apiFetch("/api/auth/me");
           if (res.ok) {
             const data = await res.json();
             applyAuthPayload(data);
           } else {
+            clearTabToken();
             setCurrentUser(null);
           }
         } catch (e) {
@@ -330,13 +363,19 @@
               : authForm;
           const res = await apiFetch(endpoint, {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "X-Auth-Mode": "bearer"
+            },
             body: JSON.stringify(body)
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
             setAuthError(data.detail || `Authentication failed (HTTP ${res.status})`);
             return;
+          }
+          if (data.session_token) {
+            setTabToken(data.session_token);
           }
           setQuestQuestions([]);
           setAnswersLog([]);
@@ -356,13 +395,19 @@
         try {
           const res = await apiFetch("/api/auth/login", {
             method: "POST",
-            headers: { "Content-Type": "application/json" },
+            headers: {
+              "Content-Type": "application/json",
+              "X-Auth-Mode": "bearer"
+            },
             body: JSON.stringify({ username, password })
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
             setAuthError(data.detail || "Demo login failed.");
             return;
+          }
+          if (data.session_token) {
+            setTabToken(data.session_token);
           }
           setQuestQuestions([]);
           setAnswersLog([]);
@@ -380,6 +425,7 @@
         try {
           await apiFetch("/api/auth/logout", { method: "POST" });
         } catch (e) {}
+        clearTabToken();
         setCurrentUser(null);
         setSavedQuestions([]);
         setClassrooms([]);
@@ -785,7 +831,7 @@
                 </p>
                 <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-[11px] font-medium text-emerald-300">
                   <span>🔒</span>
-                  <span>Cloud-Synced · HttpOnly Session Cookie · Tamper-Proof Scores</span>
+                  <span>Cloud-Synced · Per-Tab Isolated Auth · Tamper-Proof Scores</span>
                 </div>
               </div>
 

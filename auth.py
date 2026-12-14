@@ -113,12 +113,22 @@ def update_user_streak(user: User, today_str: Optional[str] = None) -> tuple[int
     return user.streak_count, True
 
 
+def extract_request_token(request: Request) -> Optional[str]:
+    """Read Bearer token first (per-tab isolation), falling back to HttpOnly cookie."""
+    auth_header = request.headers.get("authorization") or ""
+    if auth_header.lower().startswith("bearer "):
+        candidate = auth_header[7:].strip()
+        if candidate:
+            return candidate
+    return request.cookies.get(COOKIE_NAME)
+
+
 def get_optional_user(
     request: Request,
     db: Session = Depends(get_db),
 ) -> Optional[User]:
-    """Resolve authenticated user from HttpOnly session cookie, or return None."""
-    raw_token = request.cookies.get(COOKIE_NAME)
+    """Resolve authenticated user from Bearer token or HttpOnly cookie, or return None."""
+    raw_token = extract_request_token(request)
     if not raw_token:
         return None
     sess = (

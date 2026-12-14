@@ -15,6 +15,7 @@ from auth import (
     clear_session_cookie,
     create_session,
     delete_session,
+    extract_request_token,
     get_effective_streak,
     get_optional_user,
     get_taipei_today_str,
@@ -288,8 +289,11 @@ def register_account(
     db.refresh(user)
 
     token = create_session(db, user.id)
-    set_session_cookie(response, request, token)
-    return _serialize_user_me(db, user)
+    if request.headers.get("x-auth-mode", "").lower() != "bearer":
+        set_session_cookie(response, request, token)
+    payload_out = _serialize_user_me(db, user)
+    payload_out["session_token"] = token
+    return payload_out
 
 
 @app.post("/api/auth/login")
@@ -299,14 +303,17 @@ def login_account(
     response: Response,
     db: Session = Depends(get_db),
 ):
-    """Authenticate an existing account and set a tamper-proof HttpOnly cookie."""
+    """Authenticate an existing account and issue a server session token."""
     user = db.query(User).filter(User.username == payload.username).first()
     if not user or not verify_password(payload.password, user.password_hash):
         raise HTTPException(status_code=401, detail="Invalid username or password.")
 
     token = create_session(db, user.id)
-    set_session_cookie(response, request, token)
-    return _serialize_user_me(db, user)
+    if request.headers.get("x-auth-mode", "").lower() != "bearer":
+        set_session_cookie(response, request, token)
+    payload_out = _serialize_user_me(db, user)
+    payload_out["session_token"] = token
+    return payload_out
 
 
 @app.post("/api/auth/logout")
@@ -315,9 +322,10 @@ def logout_account(
     response: Response,
     db: Session = Depends(get_db),
 ):
-    """Destroy the active server-side session and clear the cookie."""
-    delete_session(db, request.cookies.get(COOKIE_NAME))
-    clear_session_cookie(response)
+    """Destroy the active server-side session for this tab/cookie."""
+    delete_session(db, extract_request_token(request))
+    if request.cookies.get(COOKIE_NAME):
+        clear_session_cookie(response)
     return {"status": "logged_out"}
 
 
