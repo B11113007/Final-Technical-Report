@@ -41,6 +41,8 @@ def test_frontend_clean_and_zero_localstorage():
         "Extra Class Practice",
         "Target Classroom",
         "All Folders",
+        "Student Guide",
+        "Teacher Guide",
     ):
         assert required_label in html, f"Required UI label missing: {required_label}"
 

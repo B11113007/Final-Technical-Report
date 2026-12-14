@@ -168,10 +168,18 @@
       const [authError, setAuthError] = useState("");
       const [authBusy, setAuthBusy] = useState(false);
 
-      // --- NAVIGATION & SHARED CATALOG ---
+      // --- NAVIGATION, TUTORIAL & SHARED CATALOG ---
       const [sidebarOpen, setSidebarOpen] = useState(false);
+      const [tutorialOpen, setTutorialOpen] = useState(false);
+      const [tutorialRole, setTutorialRole] = useState("student"); // 'student' | 'teacher'
+      const [tutorialLang, setTutorialLang] = useState("zh"); // 'zh' | 'en'
       const [apiError, setApiError] = useState("");
       const [typologyCatalog, setTypologyCatalog] = useState(FALLBACK_TYPOLOGIES);
+
+      const openTutorial = (preferredRole) => {
+        setTutorialRole(preferredRole || (currentUser?.role === "teacher" ? "teacher" : "student"));
+        setTutorialOpen(true);
+      };
 
       // --- SAVED QUESTIONS & FOLDER STATE ---
       const [savedQuestions, setSavedQuestions] = useState([]);
@@ -1348,6 +1356,221 @@
       const isCurrentImportant = currentQuestion ? isQuestionSaved(currentQuestion.id) : false;
       const isTeacher = currentUser?.role === "teacher";
 
+      const renderTutorialModal = () => {
+        if (!tutorialOpen) return null;
+        const isZh = tutorialLang === "zh";
+        const isStudentGuide = tutorialRole === "student";
+
+        const studentSteps = isZh
+          ? [
+              { n: "1", title: "從 🗂 Projects 中心出發", desc: "登入後會先看到所有「🏫 Classroom（連接目前正課）」與「⚡ Extra Class Practice（自主額外練習專案）」。輸入老師給的 6 碼邀請碼（如 ARCH26）即可加入課堂。" },
+              { n: "2", title: "完成 Classroom 每日統一 5 題", desc: "點「Open Classroom →」作答老師設定的今日設計題目。全班題目完全一致、每份題組僅限送出一次，維持班級數據與排行榜公平性。" },
+              { n: "3", title: "建立自訂 Extra Class Practice", desc: "點「+ New Extra Practice Project」，可自由命名專案、上傳設計課題目 PDF 或手動選擇建築類別、構造材料與週數，進行無限次針對性練習。" },
+              { n: "4", title: "用 ★ Saved 資料夾分類複習", desc: "作答時標記「★ Important / Save to Class」的題目，會自動依照「各教室」與「各課外練習專案」分門別類存成資料夾。" }
+            ]
+          : [
+              { n: "1", title: "Start from 🗂 Projects Hub", desc: "See all connected 🏫 Classrooms (your current studio course) and ⚡ Extra Class Practice projects. Enter a 6-character invite code (e.g., ARCH26) to join a class." },
+              { n: "2", title: "Complete Classroom Daily 5-Q Set", desc: "Click 'Open Classroom →' to answer today's uniform 5-question cohort set. Everyone gets the exact same 5 questions and submits once per set to keep class analytics fair." },
+              { n: "3", title: "Create Named Extra Class Practice", desc: "Click '+ New Extra Practice Project' to customize a project name, parse a syllabus PDF or configure typology/material/weeks manually, and practice unlimited sets." },
+              { n: "4", title: "Review in ★ Saved Folders", desc: "Bookmarked questions are automatically grouped into separate folders for each Classroom and each Extra Class Practice project." }
+            ];
+
+        const studentElements = isZh
+          ? [
+              { name: "頂部 ⚡ Total XP（全帳號累積經驗）", meaning: "將這個帳號在所有 Classroom 與所有 Extra Class Practice 做對題目獲得的 XP 全部加總，代表你花在這個平台上的累積投入與學習時數象徵。" },
+              { name: "🗂 Projects / 🏫 Classroom / ★ Saved 3 分頁", meaning: "將正課評量、自主額外練習與收藏題庫明確拆開。Extra Practice 卡片只顯示各自獨立的 🔥 Day Streak，不會混淆視聽。" },
+              { name: "獨立 Day 計數（Day 1–7 / Week）", meaning: "每個 Classroom 與每個 Extra Class Practice 都有自己獨立的起始日（start_date）與目前週次。重新命名專案（Rename）不會重設 Day 進度。" },
+              { name: "Classroom 隔離機制（409 Lock & Class Leaderboard）", meaning: "課堂內的 Class Streak 與 Class XP 僅計算班級每日題組，學生自行多練的 Extra Practice 不會灌水進入班級排行榜或老師錯題分析。" },
+              { name: "★ Saved 專案資料夾", meaning: "後端依 classroom_id 與 project_id 隔離書籤；「All Folders」可一次看全部，也可點特定資料夾聚焦該設計題目的重點筆記。" }
+            ]
+          : [
+              { name: "Header ⚡ Total XP (Account-Wide)", meaning: "Sums XP earned across ALL Classrooms and ALL Extra Class Practice projects into one lifetime effort counter symbolizing total study investment." },
+              { name: "Clean 3-Tab Sub-Nav (Projects / Classroom / Saved)", meaning: "Separates studio coursework, custom practice, and bookmarked folders. Extra Practice cards show only their independent 🔥 Streak without redundant XP badges." },
+              { name: "Independent Day Counter (Day 1–7 / Week)", meaning: "Each Classroom and each Extra Practice project tracks its own start_date, effective week, and Day (1–7). Renaming a project preserves its Day counter." },
+              { name: "Cohort Isolation (409 Lock & Class Leaderboard)", meaning: "Class Streak and Class XP inside Classroom Space never mix with Extra Practice. Duplicate submissions for the same set return HTTP 409 to keep cohort data pure." },
+              { name: "★ Saved Project Folders", meaning: "Backend tags bookmarks by classroom_id or project_id, organizing them automatically into per-classroom and per-project folders." }
+            ];
+
+        const teacherSteps = isZh
+          ? [
+              { n: "1", title: "建立教室與取得邀請碼", desc: "在「🏫 Classrooms & Project」填寫教室名稱與設計專案並建立，系統會產生 6 碼邀請碼並自動預備今日 Set #1（5 題）。" },
+              { n: "2", title: "指定 Target Classroom 並上傳 PDF", desc: "在上方設定表單先選好「Target Classroom」，再上傳課堂題目 PDF 或調整建築用途、結構材料與週次，按「Save & Publish New 5-Q Set →」發佈給全班。" },
+              { n: "3", title: "評圖前檢視 📊 Mistake Analytics & 📝 Submissions", desc: "查看班級完成率、需要關注的學生（Need Attention）、最常被收藏題目，並點進每位學生的作答明細檢視 A/B/C/D 選項分布。" },
+              { n: "4", title: "多教室切換與刪除管理", desc: "在「Your Classrooms」列表中可隨時按 Edit 載入編輯、Open → 查看分析，或按 Delete 永久刪除已結束的教室。" }
+            ]
+          : [
+              { n: "1", title: "Create Classroom & Share Code", desc: "Use '🏫 Classrooms & Project' to launch a classroom with its studio brief. A 6-char invite code and today's initial 5-Q cohort set are generated immediately." },
+              { n: "2", title: "Pick Target Classroom & Assign Brief", desc: "Use the Target Classroom selector in the project configurator, upload a syllabus PDF or tune parameters, then click 'Save & Publish New 5-Q Set →'." },
+              { n: "3", title: "Inspect 📊 Analytics & 📝 Submissions", desc: "Review cohort completion, at-risk students, top bookmarked questions, A/B/C/D option distributions, and individual student submission logs before desk crits." },
+              { n: "4", title: "Manage & Delete Classrooms", desc: "Switch classes from the top Active Classroom bar, click 'Edit' to modify parameters, or click 'Delete' in Your Classrooms to remove old cohorts." }
+            ];
+
+        const teacherElements = isZh
+          ? [
+              { name: "Active Classroom 與 🔄 Publish New 5-Q Set", meaning: "切換目前管理的班級；按發佈按鈕會立刻為該班產生一組與今天不重複的新 5 題題組，完成時提示「Published successfully!」。" },
+              { name: "4 大教學決策 KPI 卡片", meaning: "Enrolled Students（班級人數與題目參數）、Today’s Completion（今日最新題組完成比例）、Need Attention（班級 0 天連續且今日尚未作答）、Top Bookmarked（全班最多人標星號的重點難題）。" },
+              { name: "Live Answer Choice Breakdown（A/B/C/D）", meaning: "針對今日全班作答同一套 5 題，即時統計每個選項有多少學生選錯，方便老師在課堂上抓出普遍誤解的法規或構造觀念。" },
+              { name: "📝 Student Submissions（逐人逐題明細）", meaning: "列出每位學生送出的 5 題成績與每個題號選了哪一個選項，搭配依學生姓名篩選，掌握個別學生盲點。" },
+              { name: "Target Classroom & 刪除防護", meaning: "變更 Target Classroom 不會洗掉剛上傳的 PDF；刪除教室時系統會一併級聯清除該教室所有作答與題組資料，不留孤兒數據。" }
+            ]
+          : [
+              { name: "Active Classroom & 🔄 Publish New 5-Q Set", meaning: "Controls the active cohort and generates a fresh non-overlapping 5-question cohort set immediately (displays 'Published successfully!')." },
+              { name: "4 Actionable Instructor KPIs", meaning: "Enrolled Students (size & brief summary), Today's Completion (% who finished today's latest set), Need Attention (0-day streak & pending today), Top Bookmarked (most ★-flagged question)." },
+              { name: "Live Answer Choice Breakdown (A/B/C/D)", meaning: "Shows how the cohort distributed across options A/B/C/D for today's shared 5 questions so instructors spot misconceptions before desk crits." },
+              { name: "📝 Student Submissions Drill-Down", meaning: "Expand any student submission to inspect all 5 stems, chosen letter vs. official key, and filter by student." },
+              { name: "Target Classroom & Safe Classroom Deletion", meaning: "Switching Target Classroom keeps uploaded PDF drafts intact; deleting a classroom cleanly cascades its quests, submissions, memberships, and class bookmarks." }
+            ];
+
+        const activeSteps = isStudentGuide ? studentSteps : teacherSteps;
+        const activeElements = isStudentGuide ? studentElements : teacherElements;
+
+        return (
+          <div className="fixed inset-0 z-50 bg-black/75 backdrop-blur-xs flex items-center justify-center p-4">
+            <div className="bg-slate-900 border border-slate-700 rounded-2xl max-w-3xl w-full max-h-[88vh] flex flex-col shadow-2xl overflow-hidden">
+              {/* Modal Header */}
+              <div className="px-5 py-4 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3 bg-slate-950/70">
+                <div>
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-indigo-400">
+                    {isZh ? "互動系統指南 · UI 元素與背後邏輯說明" : "Interactive Platform Guide · UI & Architecture Logic"}
+                  </span>
+                  <h2 className="text-lg font-bold text-white">
+                    {isZh ? "📖 StudioQuest 使用教學與邏輯說明" : "📖 StudioQuest Tutorial & System Logic"}
+                  </h2>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 text-xs">
+                  {/* Role Switcher */}
+                  <div className="p-0.5 rounded-xl bg-slate-950 border border-slate-800 flex">
+                    <button
+                      type="button"
+                      onClick={() => setTutorialRole("student")}
+                      className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+                        isStudentGuide ? "bg-indigo-600 text-white shadow" : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      🎓 {isZh ? "學生指南" : "Student Guide"}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTutorialRole("teacher")}
+                      className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+                        !isStudentGuide ? "bg-amber-600 text-white shadow" : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      🏫 {isZh ? "老師指南" : "Teacher Guide"}
+                    </button>
+                  </div>
+
+                  {/* Language Switcher */}
+                  <div className="p-0.5 rounded-xl bg-slate-950 border border-slate-800 flex">
+                    <button
+                      type="button"
+                      onClick={() => setTutorialLang("zh")}
+                      className={`px-2.5 py-1.5 rounded-lg font-semibold transition ${
+                        isZh ? "bg-slate-800 text-white" : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      中文
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setTutorialLang("en")}
+                      className={`px-2.5 py-1.5 rounded-lg font-semibold transition ${
+                        !isZh ? "bg-slate-800 text-white" : "text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      EN
+                    </button>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setTutorialOpen(false)}
+                    aria-label="Close tutorial"
+                    className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white font-bold"
+                  >
+                    ✕
+                  </button>
+                </div>
+              </div>
+
+              {/* Scrollable Body */}
+              <div className="p-5 overflow-y-auto space-y-6 text-xs leading-relaxed">
+                {/* Workflow Steps */}
+                <div className="space-y-3">
+                  <div className={`text-xs font-bold uppercase tracking-wider ${isStudentGuide ? "text-indigo-300" : "text-amber-300"}`}>
+                    {isStudentGuide
+                      ? (isZh ? "🎓 學生端 4 步驟快速上手" : "🎓 Student Quick-Start Workflow (4 Steps)")
+                      : (isZh ? "🏫 老師端 4 步驟快速上手" : "🏫 Instructor Quick-Start Workflow (4 Steps)")}
+                  </div>
+                  <div className="grid sm:grid-cols-2 gap-3">
+                    {activeSteps.map((st) => (
+                      <div key={st.n} className="p-3.5 rounded-xl bg-slate-950 border border-slate-800 space-y-1">
+                        <div className="flex items-center gap-2 font-bold text-white">
+                          <span className={`w-5 h-5 rounded-full flex items-center justify-center text-[11px] shrink-0 ${
+                            isStudentGuide ? "bg-indigo-600 text-white" : "bg-amber-600 text-white"
+                          }`}>
+                            {st.n}
+                          </span>
+                          <span>{st.title}</span>
+                        </div>
+                        <p className="text-slate-300 pl-7">{st.desc}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* UI Elements & Underlying Logic */}
+                <div className="space-y-3">
+                  <div className="text-xs font-bold uppercase tracking-wider text-emerald-300">
+                    {isZh ? "⚙️ 畫面上每個資訊背後代表的意思與邏輯" : "⚙️ Every UI Indicator & Underlying System Logic"}
+                  </div>
+                  <div className="space-y-2.5">
+                    {activeElements.map((item) => (
+                      <div key={item.name} className="p-3.5 rounded-xl bg-slate-950/80 border border-slate-800 space-y-1">
+                        <div className="font-bold text-white">{item.name}</div>
+                        <p className="text-slate-300">{item.meaning}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Core Architecture & 5-Slot Engine Summary */}
+                <div className="p-4 rounded-xl bg-slate-950 border border-emerald-500/30 space-y-2">
+                  <div className="font-bold text-emerald-300">
+                    {isZh ? "🔐 核心引擎與資料安全架構（給使用者與開發者）" : "🔐 Core 5-Slot Engine & Cloud Security Architecture"}
+                  </div>
+                  <p className="text-slate-300">
+                    {isZh
+                      ? "1) 五大出題槽位（5-Slot Engine）：將 4 / 8 / 16 週設計進度對應到 S1_Site → S2_Grid → S3_Plan → S4_Detail 四階段；Slot 1 法規與 Slot 2 構造嚴格貼合當週階段，Slot 3 環控與 Slot 4 結構採加權優先，Slot 5 實務常識填補設計盲點，並以 0.15^k 指數衰減避免重複出題。"
+                      : "1) 5-Slot Engine: Maps 4 / 8 / 16 studio weeks into S1_Site → S2_Grid → S3_Plan → S4_Detail phases. Slots 1–2 align strictly with phase law & construction, Slots 3–4 weight MEP & structure, Slot 5 covers practical blind spots, and 0.15^k decay prevents repetition."}
+                  </p>
+                  <p className="text-slate-300">
+                    {isZh
+                      ? "2) 雲端資安與防竄改：所有 XP、Streak、Day 與成績全部由 FastAPI 後端計算並存入雲端資料庫（PostgreSQL / SQLite）；前端不使用任何瀏覽器長期儲存，並透過分頁隔離 Token（sessionStorage）讓老師與學生可在同瀏覽器不同分頁獨立登入。"
+                      : "2) Server-Verified Cloud Security: All XP, Streaks, Day counters, and answers are graded server-side and persisted in Cloud DB (PostgreSQL / SQLite). Per-tab sessionStorage Bearer tokens eliminate cross-tab account overwrites and keep zero persistent browser storage."}
+                  </p>
+                </div>
+              </div>
+
+              {/* Modal Footer */}
+              <div className="px-5 py-3 border-t border-slate-800 bg-slate-950/70 flex items-center justify-between text-xs">
+                <span className="text-slate-400">
+                  {isZh ? "隨時可從右上角或登入頁再次開啟本說明" : "Open this guide anytime from the header or sign-in screen"}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setTutorialOpen(false)}
+                  className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-semibold"
+                >
+                  {isZh ? "我了解了" : "Got it"}
+                </button>
+              </div>
+            </div>
+          </div>
+        );
+      };
+
       // =========================================================================
       // LOADING SPLASH
       // =========================================================================
@@ -1507,6 +1730,13 @@
                       🏫 Demo Teacher
                     </button>
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => openTutorial("student")}
+                    className="w-full py-2 px-3 rounded-xl bg-slate-950/70 hover:bg-slate-800 border border-slate-800 text-slate-300 hover:text-white text-xs font-medium transition"
+                  >
+                    📖 Platform Guide &amp; Logic (Student / Teacher Tutorial)
+                  </button>
                 </div>
               </div>
             </div>
@@ -1514,6 +1744,7 @@
             <footer className="text-center text-[11px] text-slate-500 pt-6">
               StudioQuest · Cloud-Synced · Server-Verified Micro-Learning
             </footer>
+            {renderTutorialModal()}
           </div>
         );
       }
@@ -1626,6 +1857,17 @@
                       </button>
                     ))}
                   </div>
+
+                  <div className="pt-2 mt-2 border-t border-slate-800">
+                    <button
+                      type="button"
+                      onClick={() => { setSidebarOpen(false); openTutorial("student"); }}
+                      className="w-full px-3 py-2.5 rounded-xl flex items-center gap-2.5 font-semibold text-slate-300 hover:bg-slate-800/70 hover:text-white transition text-left"
+                    >
+                      <span>📖</span>
+                      <span>Tutorial &amp; Logic Guide</span>
+                    </button>
+                  </div>
                 </nav>
               </div>
 
@@ -1676,6 +1918,14 @@
                   </span>
                   <span className="font-medium text-slate-200 max-w-[140px] truncate">{currentUser.display_name}</span>
                 </div>
+
+                <button
+                  type="button"
+                  onClick={() => openTutorial(isTeacher ? "teacher" : "student")}
+                  className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-indigo-600/80 border border-slate-700 text-slate-200 hover:text-white font-semibold transition"
+                >
+                  📖 Tutorial
+                </button>
 
                 <button
                   onClick={handleLogout}
@@ -3848,6 +4098,7 @@
           <footer className="border-t border-slate-900 py-4 text-center text-[11px] text-slate-500">
             StudioQuest · Cloud-Authenticated Micro-Learning &amp; Studio Classroom Platform
           </footer>
+          {renderTutorialModal()}
         </div>
       );
     }

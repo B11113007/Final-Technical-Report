@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StudioQuest — Frontend UI Beautification &amp; Logic Guardrails Map (16:9)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      background: #0b1120;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      min-height: 100vh;
+      padding: 20px;
+    }
+    .toolbar {
+      width: 100%;
+      max-width: 1280px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 12px;
+      font-size: 13px;
+      color: #94a3b8;
+    }
+    .toolbar strong { color: #f8fafc; }
+    .canvas-wrap {
+      width: 100%;
+      max-width: 1280px;
+      aspect-ratio: 16 / 9;
+      background: #0f172a;
+      border: 1px solid #334155;
+      border-radius: 16px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0,0,0,0.55);
+    }
+    svg { width: 100%; height: 100%; display: block; }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <span><strong>StudioQuest 前端美化交接圖 (16:9)</strong> — 安全改版區 vs 邏輯保護區 vs 後端契約</span>
+    <span>搭配文件：docs/FRONTEND_REDESIGN_HANDOFF.md</span>
+  </div>
+  <div class="canvas-wrap">
+    <svg viewBox="0 0 1600 900" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="bgGrad" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#0b1224" />
+          <stop offset="100%" stop-color="#111b33" />
+        </linearGradient>
+        <linearGradient id="colSafeGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1e293b" stop-opacity="0.95" />
+          <stop offset="100%" stop-color="#0f172a" stop-opacity="0.95" />
+        </linearGradient>
+        <marker id="arrowBlue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8" />
+        </marker>
+        <marker id="arrowAmber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24" />
+        </marker>
+        <marker id="arrowGreen" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+          <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399" />
+        </marker>
+      </defs>
+
+      <!-- Canvas Background -->
+      <rect width="1600" height="900" fill="url(#bgGrad)" />
+
+      <!-- Title Header -->
+      <text x="48" y="54" fill="#f8fafc" font-size="28" font-weight="800" letter-spacing="-0.5">
+        StudioQuest — 前端美化安全區 vs 不可誤觸邏輯紅線圖
+      </text>
+      <text x="48" y="84" fill="#94a3b8" font-size="15">
+        目標檔案：frontend/index.html（React 18 + Tailwind SPA）｜ 設計原則：視覺自由改版，資料狀態與權威計算全留給 FastAPI 後端
+      </text>
+      <rect x="1285" y="34" width="267" height="36" rx="18" fill="#10b981" fill-opacity="0.16" stroke="#10b981" stroke-opacity="0.5" />
+      <text x="1418" y="57" fill="#6ee7b7" font-size="14" font-weight="700" text-anchor="middle">
+        改完必跑：test_auth_and_classrooms.py
+      </text>
+
+      <!-- ==================== COLUMN 1: SAFE VISUAL LAYER ==================== -->
+      <rect x="48" y="108" width="490" height="585" rx="18" fill="url(#colSafeGrad)" stroke="#38bdf8" stroke-width="2" />
+      <rect x="48" y="108" width="490" height="46" rx="18" fill="#0284c7" fill-opacity="0.25" />
+      <text x="70" y="137" fill="#7dd3fc" font-size="17" font-weight="800">
+        1. 🎨 安全美化層（UI / CSS / 排版可盡情改版）
+      </text>
+
+      <!-- Box 1A: Login & Tutorial -->
+      <rect x="68" y="170" width="450" height="98" rx="12" fill="#0f172a" stroke="#334155" />
+      <text x="86" y="196" fill="#f8fafc" font-size="15" font-weight="700">登入頁 &amp; 內建 📖 Tutorial 教學視窗（L1359–1752）</text>
+      <text x="86" y="220" fill="#cbd5e1" font-size="13">• 帳密 / 註冊 / 一鍵 Demo 按鈕（Student &amp; Teacher）</text>
+      <text x="86" y="242" fill="#cbd5e1" font-size="13">• 內建中英雙語「學生指南 / 老師指南」Modal（登入前/後皆可開）</text>
+      <text x="86" y="259" fill="#38bdf8" font-size="12" font-weight="600">可改字體、配色、卡片陰影、動畫；保留 username/password/role 綁定</text>
+
+      <!-- Box 1B: Student 3-Tab UI -->
+      <rect x="68" y="282" width="450" height="196" rx="12" fill="#0f172a" stroke="#6366f1" stroke-opacity="0.6" />
+      <text x="86" y="308" fill="#c7d2fe" font-size="15" font-weight="700">🎓 學生端 3 分頁介面（L1753–3387）</text>
+      <text x="86" y="334" fill="#cbd5e1" font-size="13">• Header：只放 ⚡ accountTotalXp（全帳號累積 XP）+ 📖 Tutorial + Sign Out</text>
+      <text x="86" y="358" fill="#cbd5e1" font-size="13">• 分頁 1 🗂 Projects：上方「🏫 Classroom」直連 + 下方「⚡ Extra Class Practice」</text>
+      <text x="86" y="382" fill="#94a3b8" font-size="12">　　↳ 每張課外練習卡僅保留 🔥 project_streak（不放 XP），可改名與獨立 Day</text>
+      <text x="86" y="406" fill="#cbd5e1" font-size="13">• 分頁 2 🏫 Classroom：全班統一今日 5 題、Class Leaderboard（Streak+XP）</text>
+      <text x="86" y="430" fill="#cbd5e1" font-size="13">• 分頁 3 ★ Saved Folders：同一頁切換「All Folders / 各教室 / 各課外練習」</text>
+      <text x="86" y="458" fill="#a5b4fc" font-size="12" font-weight="600">注意：不可加回頂部專案下拉選單，也不可移除選項上的 translate="no"</text>
+
+      <!-- Box 1C: Teacher 4-Tab UI -->
+      <rect x="68" y="492" width="450" height="184" rx="12" fill="#0f172a" stroke="#f59e0b" stroke-opacity="0.6" />
+      <text x="86" y="518" fill="#fde68a" font-size="15" font-weight="700">🏫 教師端 4 分頁工作區（L3388–4104）</text>
+      <text x="86" y="544" fill="#cbd5e1" font-size="13">• 📊 Analytics：4 張決策 KPI + 科目錯題率 + 今日 5 題 A/B/C/D 選項分布</text>
+      <text x="86" y="568" fill="#cbd5e1" font-size="13">• 📝 Submissions：依學生篩選並展開每份 5 題逐題作答紀錄</text>
+      <text x="86" y="592" fill="#cbd5e1" font-size="13">• 🏆 Leaderboard：班級即時 Streak &amp; Class XP 排行榜</text>
+      <text x="86" y="616" fill="#cbd5e1" font-size="13">• 🏫 Classrooms &amp; Project：Target Classroom 指定 + 上傳 PDF + Delete 刪除</text>
+      <text x="86" y="644" fill="#fcd34d" font-size="12" font-weight="600">注意：不可加回舊版 4 個已刪除 KPI；Publish 維持「Published successfully!」</text>
+
+      <!-- ==================== COLUMN 2: PROTECTED STATE BRIDGE ==================== -->
+      <rect x="572" y="108" width="465" height="585" rx="18" fill="#172033" stroke="#fbbf24" stroke-width="2" />
+      <rect x="572" y="108" width="465" height="46" rx="18" fill="#d97706" fill-opacity="0.24" />
+      <text x="594" y="137" fill="#fde68a" font-size="17" font-weight="800">
+        2. 🔒 保護邏輯橋接層（L16–1358 請勿破壞）
+      </text>
+
+      <!-- Box 2A: Tab Auth -->
+      <rect x="592" y="170" width="425" height="114" rx="12" fill="#0f172a" stroke="#475569" />
+      <text x="610" y="196" fill="#f8fafc" font-size="15" font-weight="700">分頁獨立驗證 &amp; 零持久本地儲存</text>
+      <text x="610" y="220" fill="#e2e8f0" font-size="13">• TAB_SESSION_KEY = "studioquest_tab_token"（sessionStorage）</text>
+      <text x="610" y="242" fill="#e2e8f0" font-size="13">• apiFetch() 自動注入 Bearer Token（支援同瀏覽器雙開師生分頁）</text>
+      <text x="610" y="266" fill="#fda4af" font-size="12" font-weight="700">紅線：HTML 內絕對不能出現「localStorage」字樣（含註解）</text>
+
+      <!-- Box 2B: State Isolation Matrix -->
+      <rect x="592" y="298" width="425" height="224" rx="12" fill="#0f172a" stroke="#475569" />
+      <text x="610" y="324" fill="#f8fafc" font-size="15" font-weight="700">狀態與計數嚴格隔離矩陣</text>
+      <text x="610" y="350" fill="#34d399" font-size="13" font-weight="700">1) Classroom 空間：?classroom_id={id}</text>
+      <text x="626" y="370" fill="#cbd5e1" font-size="12">→ classroom_xp / classroom_streak（只計班級每日題組）</text>
+      <text x="610" y="396" fill="#818cf8" font-size="13" font-weight="700">2) Extra Practice 空間：?project_id={id}</text>
+      <text x="626" y="416" fill="#cbd5e1" font-size="12">→ create_new 旗標新建專案；各專案獨立 project_streak 與 day_in_week</text>
+      <text x="610" y="442" fill="#fbbf24" font-size="13" font-weight="700">3) 全帳號累積：accountTotalXp = user.total_xp</text>
+      <text x="626" y="462" fill="#cbd5e1" font-size="12">→ 所有 Classroom XP + 所有 Extra Practice XP 總和</text>
+      <text x="610" y="488" fill="#38bdf8" font-size="13" font-weight="700">4) 書籤資料夾：refreshSavedFolders()</text>
+      <text x="626" y="508" fill="#cbd5e1" font-size="12">→ 刪除/收藏後必須重整資料夾，確保與老師 Top Bookmarked 一致</text>
+
+      <!-- Box 2C: Target Classroom & Lifecycle Guards -->
+      <rect x="592" y="536" width="425" height="140" rx="12" fill="#0f172a" stroke="#475569" />
+      <text x="610" y="562" fill="#f8fafc" font-size="15" font-weight="700">關鍵防呆行為（不可更改流程）</text>
+      <text x="610" y="588" fill="#cbd5e1" font-size="13">• 切換 Target Classroom 下拉選單時，保留已上傳 PDF 內容不洗掉</text>
+      <text x="610" y="612" fill="#cbd5e1" font-size="13">• Classroom 重複送出會收到 HTTP 409 → 維持鎖定不再加分</text>
+      <text x="610" y="636" fill="#cbd5e1" font-size="13">• Rename 專案只送 {"{title}"} → 保留原本 start_date 與 Day 數</text>
+      <text x="610" y="660" fill="#cbd5e1" font-size="13">• 刪除教室 / 練習專案需經 window.confirm 後清理畫面選取狀態</text>
+
+      <!-- ==================== COLUMN 3: CLOUD BACKEND ==================== -->
+      <rect x="1071" y="108" width="481" height="585" rx="18" fill="#102027" stroke="#34d399" stroke-width="2" />
+      <rect x="1071" y="108" width="481" height="46" rx="18" fill="#059669" fill-opacity="0.25" />
+      <text x="1093" y="137" fill="#6ee7b7" font-size="17" font-weight="800">
+        3. ⚙️ FastAPI 雲端後端（唯一資料權威）
+      </text>
+
+      <!-- Box 3A -->
+      <rect x="1091" y="170" width="441" height="122" rx="12" fill="#0f172a" stroke="#334155" />
+      <text x="1109" y="196" fill="#6ee7b7" font-size="15" font-weight="700">Auth, Total XP &amp; Multi-Project API</text>
+      <text x="1109" y="220" fill="#cbd5e1" font-size="12.5">• POST /api/auth/register | login | logout</text>
+      <text x="1109" y="242" fill="#cbd5e1" font-size="12.5">• GET /api/auth/me（回傳 user.total_xp + active_project + projects）</text>
+      <text x="1109" y="264" fill="#cbd5e1" font-size="12.5">• GET/POST /api/projects · PATCH/DELETE/activate /api/projects/{"{id}"}</text>
+      <text x="1109" y="282" fill="#94a3b8" font-size="11.5">後端自動計算 effective_week（1–16）與獨立 day_in_week（1–7）</text>
+
+      <!-- Box 3B -->
+      <rect x="1091" y="306" width="441" height="128" rx="12" fill="#0f172a" stroke="#334155" />
+      <text x="1109" y="332" fill="#6ee7b7" font-size="15" font-weight="700">5-Slot 出題引擎 &amp; PDF 解析 + 資料夾 API</text>
+      <text x="1109" y="356" fill="#cbd5e1" font-size="12.5">• POST /api/syllabus/parse（pdfplumber 擷取 24 建築分類與週次）</text>
+      <text x="1109" y="378" fill="#cbd5e1" font-size="12.5">• POST /api/quest/assemble &amp; submit（650 題庫 · 0.15^k 反重複）</text>
+      <text x="1109" y="400" fill="#cbd5e1" font-size="12.5">• GET /api/saved-questions/folders（回傳 Classroom / Project 資料夾）</text>
+      <text x="1109" y="422" fill="#cbd5e1" font-size="12.5">• POST/DELETE /api/saved-questions/{"{qid}"}?classroom_id=... | project_id=...</text>
+
+      <!-- Box 3C -->
+      <rect x="1091" y="448" width="441" height="132" rx="12" fill="#0f172a" stroke="#334155" />
+      <text x="1109" y="474" fill="#6ee7b7" font-size="15" font-weight="700">Classroom 統一題組 &amp; 教師分析 API</text>
+      <text x="1109" y="498" fill="#cbd5e1" font-size="12.5">• GET/POST /api/classrooms · DELETE /api/classrooms/{"{id}"}（級聯清除）</text>
+      <text x="1109" y="520" fill="#cbd5e1" font-size="12.5">• PATCH /api/classrooms/{"{id}"}/project · POST .../daily-quest/publish</text>
+      <text x="1109" y="542" fill="#cbd5e1" font-size="12.5">• GET .../daily-quest · POST .../submit（伺服器判卷 + 409 重複鎖定）</text>
+      <text x="1109" y="564" fill="#cbd5e1" font-size="12.5">• GET .../leaderboard · GET .../analytics（A/B/C/D 統計與作答明細）</text>
+
+      <!-- Box 3D: DB -->
+      <rect x="1091" y="592" width="441" height="84" rx="12" fill="#064e3b" fill-opacity="0.35" stroke="#10b981" stroke-opacity="0.6" />
+      <text x="1109" y="618" fill="#6ee7b7" font-size="14" font-weight="700">Cloud Database（PostgreSQL on Render / SQLite Local）</text>
+      <text x="1109" y="640" fill="#e2e8f0" font-size="12">users · user_sessions · projects · questions(650) · user_question_history</text>
+      <text x="1109" y="660" fill="#e2e8f0" font-size="12">saved_questions · classrooms · classroom_members · classroom_daily_quests · classroom_submissions</text>
+
+      <!-- Arrows Between Columns -->
+      <line x1="538" y1="240" x2="570" y2="240" stroke="#38bdf8" stroke-width="3" marker-end="url(#arrowBlue)" />
+      <line x1="538" y1="410" x2="570" y2="410" stroke="#38bdf8" stroke-width="3" marker-end="url(#arrowBlue)" />
+      <line x1="538" y1="585" x2="570" y2="585" stroke="#38bdf8" stroke-width="3" marker-end="url(#arrowBlue)" />
+
+      <line x1="1037" y1="230" x2="1069" y2="230" stroke="#fbbf24" stroke-width="3" marker-end="url(#arrowAmber)" />
+      <line x1="1037" y1="370" x2="1069" y2="370" stroke="#fbbf24" stroke-width="3" marker-end="url(#arrowAmber)" />
+      <line x1="1037" y1="520" x2="1069" y2="520" stroke="#fbbf24" stroke-width="3" marker-end="url(#arrowAmber)" />
+
+      <line x1="1311" y1="580" x2="1311" y2="590" stroke="#34d399" stroke-width="2.5" marker-end="url(#arrowGreen)" />
+
+      <!-- ==================== BOTTOM GUARDRAIL STRIP ==================== -->
+      <rect x="48" y="712" width="1504" height="156" rx="16" fill="#23121b" stroke="#f43f5e" stroke-width="2" />
+      <text x="72" y="742" fill="#fda4af" font-size="16" font-weight="800">
+        🚨 交接給前端工程師的 5 個防誤觸檢查點（改完 CSS / 版型後請逐一確認）
+      </text>
+
+      <!-- 5 Pill Cards -->
+      <rect x="72" y="760" width="276" height="88" rx="10" fill="#0f172a" stroke="#be123c" />
+      <text x="86" y="784" fill="#fecdd3" font-size="13" font-weight="700">1. 零本地持久儲存</text>
+      <text x="86" y="806" fill="#cbd5e1" font-size="12">HTML 嚴禁寫入該持久儲存詞彙</text>
+      <text x="86" y="826" fill="#cbd5e1" font-size="12">只允許 sessionStorage 分頁驗證</text>
+
+      <rect x="366" y="760" width="276" height="88" rx="10" fill="#0f172a" stroke="#be123c" />
+      <text x="380" y="784" fill="#fecdd3" font-size="13" font-weight="700">2. 不得前端偽算成績</text>
+      <text x="380" y="806" fill="#cbd5e1" font-size="12">Total XP、Class XP、Streak 與 Day</text>
+      <text x="380" y="826" fill="#cbd5e1" font-size="12">皆以 FastAPI API 回傳為準</text>
+
+      <rect x="660" y="760" width="276" height="88" rx="10" fill="#0f172a" stroke="#be123c" />
+      <text x="674" y="784" fill="#fecdd3" font-size="13" font-weight="700">3. 維持空間與書籤隔離</text>
+      <text x="674" y="806" fill="#cbd5e1" font-size="12">課堂帶 ?classroom_id=</text>
+      <text x="674" y="826" fill="#cbd5e1" font-size="12">課外練習帶 ?project_id=</text>
+
+      <rect x="954" y="760" width="276" height="88" rx="10" fill="#0f172a" stroke="#be123c" />
+      <text x="968" y="784" fill="#fecdd3" font-size="13" font-weight="700">4. 保護代碼與測試字串</text>
+      <text x="968" y="806" fill="#cbd5e1" font-size="12">保留 A/B/C/D 與類型 translate="no"</text>
+      <text x="968" y="826" fill="#cbd5e1" font-size="12">勿加回已移除的 4 個老師 KPI</text>
+
+      <rect x="1248" y="760" width="280" height="88" rx="10" fill="#0f172a" stroke="#10b981" />
+      <text x="1262" y="784" fill="#6ee7b7" font-size="13" font-weight="700">5. 改版後驗證指令</text>
+      <text x="1262" y="806" fill="#e2e8f0" font-size="11.5" font-family="monospace">uvicorn main:app --port 8001</text>
+      <text x="1262" y="826" fill="#6ee7b7" font-size="11.5" font-family="monospace">python test_auth_and_classrooms.py</text>
+    </svg>
+  </div>
+</body>
+</html>
