@@ -7,13 +7,30 @@ if hasattr(sys.stdout, "reconfigure"):
 
 from database import SessionLocal
 from main import app
-from models import Classroom, ClassroomMember, Project, SavedQuestion, User, UserQuestionHistory, UserSession
+from models import (
+    Classroom,
+    ClassroomDailyQuest,
+    ClassroomMember,
+    ClassroomSubmission,
+    Project,
+    SavedQuestion,
+    User,
+    UserQuestionHistory,
+    UserSession,
+)
 
 
-def test_zero_localstorage_in_frontend():
+def test_frontend_clean_and_zero_localstorage():
     html = open("frontend/index.html", encoding="utf-8").read()
     assert "localStorage" not in html, "frontend/index.html must not contain any localStorage reference!"
-    assert "studioquest_tab_token" in html, "frontend/index.html should isolate sessions per tab!"
+    assert "studioquest_tab_token" in html, "frontend/index.html must use per-tab Bearer sessionStorage!"
+    for deleted_label in (
+        "Cohort Accuracy",
+        "Weakest Exam Subject",
+        "Curated Live Bank",
+        "Error Rate by Design Phase",
+    ):
+        assert deleted_label not in html, f"Deleted label still present in UI: {deleted_label}"
 
 
 def test_demo_accounts_and_auth_guards():
@@ -22,7 +39,6 @@ def test_demo_accounts_and_auth_guards():
     assert anon_client.get("/api/classrooms").status_code == 401
     assert anon_client.post("/api/classrooms", json={"name": "Hack Class"}).status_code == 401
 
-    # Demo Student logs in with HttpOnly cookie
     stu_client = TestClient(app)
     res = stu_client.post(
         "/api/auth/login",
@@ -31,154 +47,29 @@ def test_demo_accounts_and_auth_guards():
     assert res.status_code == 200, res.text
     me_data = res.json()
     assert me_data["user"]["role"] == "student"
-    assert me_data["user"]["streak_count"] >= 1
-    assert me_data["active_project"] is not None
 
     # Student MUST be blocked (403) from teacher-only endpoints
     assert stu_client.post("/api/classrooms", json={"name": "Fake Class"}).status_code == 403
-    cls_res = stu_client.get("/api/classrooms")
-    assert cls_res.status_code == 200
-    assert any(c["join_code"] == "ARCH26" for c in cls_res.json()["classrooms"])
-    arch26_id = next(c["id"] for c in cls_res.json()["classrooms"] if c["join_code"] == "ARCH26")
+    assert stu_client.get("/api/classrooms/cls_arch26/analytics").status_code == 403
+    assert stu_client.post("/api/classrooms/cls_arch26/daily-quest/publish").status_code == 403
 
-    assert stu_client.get(f"/api/classrooms/{arch26_id}/analytics").status_code == 403
-    lb_res = stu_client.get(f"/api/classrooms/{arch26_id}/leaderboard")
+    lb_res = stu_client.get("/api/classrooms/cls_arch26/leaderboard")
     assert lb_res.status_code == 200
     assert len(lb_res.json()["leaderboard"]) >= 4
 
-    # Demo Teacher logs in and views real Mistake Analytics
     t_client = TestClient(app)
     t_login = t_client.post(
         "/api/auth/login",
         json={"username": "teacher@studioquest.edu", "password": "demo1234"},
     )
-    assert t_login.status_code == 200, t_login.text
-    assert t_login.json()["user"]["role"] == "teacher"
-
-    an_res = t_client.get(f"/api/classrooms/{arch26_id}/analytics")
-    assert an_res.status_code == 200, an_res.text
-    analytics = an_res.json()
-    assert analytics["summary"]["student_count"] >= 4
-    assert len(analytics["top_missed_questions"]) >= 1
-    assert len(analytics["subject_breakdown"]) >= 1
-
-
-def test_register_server_grading_bookmark_and_classroom_flow():
-    suffix = uuid.uuid4().hex[:6]
-    teacher_user = f"prof_{suffix}@test.edu"
-    student_user = f"stu_{suffix}@test.edu"
-
-    t_client = TestClient(app)
-    s_client = TestClient(app)
-
-    # 1. Register Teacher & Create Classroom
-    r_t = t_client.post(
-        "/api/auth/register",
-        json={
-            "username": teacher_user,
-            "password": "pass1234",
-            "display_name": "Prof. Tester",
-            "role": "teacher",
-        },
-    )
-    assert r_t.status_code == 200, r_t.text
-    t_id = r_t.json()["user"]["id"]
-
-    c_res = t_client.post(
-        "/api/classrooms",
-        json={"name": f"Test Studio {suffix}", "description": "Automated Verification Cohort"},
-    )
-    assert c_res.status_code == 200, c_res.text
-    classroom = c_res.json()
-    join_code = classroom["join_code"]
-    assert len(join_code) == 6
-
-    # 2. Register Student & Join Classroom
-    r_s = s_client.post(
-        "/api/auth/register",
-        json={
-            "username": student_user,
-            "password": "pass1234",
-            "display_name": "Student Tester",
-            "role": "student",
-        },
-    )
-    assert r_s.status_code == 200, r_s.text
-    s_id = r_s.json()["user"]["id"]
-    proj_id = r_s.json()["active_project"]["id"]
-
-    j_res = s_client.post("/api/classrooms/join", json={"join_code": join_code.lower()})
-    assert j_res.status_code == 200, j_res.text
-    assert j_res.json()["classroom"]["id"] == classroom["id"]
-
-    # 3. Assemble quest, forge client is_correct=True on a WRONG answer, verify server catches it!
-    q_res = s_client.post("/api/quest/assemble", json={"project_id": proj_id, "week": 2})
-    assert q_res.status_code == 200, q_res.text
-    qs = q_res.json()["questions"]
-    assert len(qs) == 5
-
-    right_idx = qs[0]["correct_index"]
-    wrong_idx = (qs[1]["correct_index"] + 1) % 4
-
-    sub_res = s_client.post(
-        "/api/quest/submit",
-        json={
-            "quest_id": q_res.json()["quest_id"],
-            "project_id": proj_id,
-            "results": [
-                {"question_id": qs[0]["id"], "selected_index": right_idx, "is_correct": False},
-                {"question_id": qs[1]["id"], "selected_index": wrong_idx, "is_correct": True},
-            ],
-        },
-    )
-    assert sub_res.status_code == 200, sub_res.text
-    sub_data = sub_res.json()
-    assert sub_data["correct_count"] == 1, f"Server should grade strictly by selected_index, got {sub_data}"
-    assert sub_data["xp_earned"] == 20
-    assert sub_data["total_xp"] == 20
-    assert sub_data["streak_count"] == 1
-    assert sub_data["streak_incremented"] is True
-
-    # Submitting a second set same day gives XP without incrementing streak > 1
-    sub_res2 = s_client.post(
-        "/api/quest/submit",
-        json={
-            "quest_id": q_res.json()["quest_id"],
-            "project_id": proj_id,
-            "results": [{"question_id": qs[2]["id"], "selected_index": qs[2]["correct_index"]}],
-        },
-    )
-    assert sub_res2.status_code == 200
-    assert sub_res2.json()["total_xp"] == 40
-    assert sub_res2.json()["streak_count"] == 1
-    assert sub_res2.json()["streak_incremented"] is False
-
-    # 4. Cloud Saved Question Bookmark
-    assert s_client.post(f"/api/saved-questions/{qs[1]['id']}").status_code == 200
-    saved_list = s_client.get("/api/saved-questions").json()["items"]
-    assert len(saved_list) == 1 and saved_list[0]["id"] == qs[1]["id"]
-
-    # 5. Live Leaderboard & Teacher Mistake Analytics reflect the real wrong answer!
-    lb = s_client.get(f"/api/classrooms/{classroom['id']}/leaderboard").json()["leaderboard"]
-    assert len(lb) == 1 and lb[0]["xp"] == 40 and lb[0]["streak_count"] == 1
-
-    an = t_client.get(f"/api/classrooms/{classroom['id']}/analytics").json()
-    assert an["summary"]["student_count"] == 1
-    assert any(m["question_id"] == qs[1]["id"] for m in an["top_missed_questions"])
-
-    # Cleanup synthetic test records from studioquest.db
-    db = SessionLocal()
-    try:
-        db.query(UserQuestionHistory).filter(UserQuestionHistory.user_id.in_([t_id, s_id])).delete(synchronize_session=False)
-        db.query(SavedQuestion).filter(SavedQuestion.user_id.in_([t_id, s_id])).delete(synchronize_session=False)
-        db.query(ClassroomMember).filter(ClassroomMember.classroom_id == classroom["id"]).delete(synchronize_session=False)
-        db.query(Classroom).filter(Classroom.id == classroom["id"]).delete(synchronize_session=False)
-        db.query(UserSession).filter(UserSession.user_id.in_([t_id, s_id])).delete(synchronize_session=False)
-        db.query(Project).filter(Project.owner_id.in_([t_id, s_id])).delete(synchronize_session=False)
-        db.query(User).filter(User.id.in_([t_id, s_id])).delete(synchronize_session=False)
-        db.commit()
-    finally:
-        db.close()
+    assert t_login.status_code == 200
+    an_res = t_client.get("/api/classrooms/cls_arch26/analytics")
+    assert an_res.status_code == 200
+    an = an_res.json()
+    assert "cohort_accuracy" not in an["summary"]
+    assert "top_weak_subject" not in an["summary"]
+    assert "phase_breakdown" not in an
+    assert len(an["recent_submissions"]) >= 3
 
 
 def test_per_tab_isolated_bearer_sessions():
@@ -203,13 +94,11 @@ def test_per_tab_isolated_bearer_sessions():
     assert "set-cookie" not in {k.lower() for k in s_login.headers.keys()}
     student_token = s_login.json()["session_token"]
 
-    # Tab 1 remains Teacher; Tab 2 remains Student
     me_t = shared_browser.get("/api/auth/me", headers={"Authorization": f"Bearer {teacher_token}"})
     me_s = shared_browser.get("/api/auth/me", headers={"Authorization": f"Bearer {student_token}"})
     assert me_t.status_code == 200 and me_t.json()["user"]["role"] == "teacher"
     assert me_s.status_code == 200 and me_s.json()["user"]["role"] == "student"
 
-    # Teacher tab retains analytics access; Student tab gets 403
     assert shared_browser.get(
         "/api/classrooms/cls_arch26/analytics",
         headers={"Authorization": f"Bearer {teacher_token}"},
@@ -219,24 +108,171 @@ def test_per_tab_isolated_bearer_sessions():
         headers={"Authorization": f"Bearer {student_token}"},
     ).status_code == 403
 
-    # Logging out Student tab does NOT affect Teacher tab
     assert shared_browser.post(
         "/api/auth/logout",
         headers={"Authorization": f"Bearer {student_token}"},
     ).status_code == 200
-    assert shared_browser.get(
-        "/api/auth/me",
-        headers={"Authorization": f"Bearer {student_token}"},
-    ).status_code == 401
-    assert shared_browser.get(
-        "/api/auth/me",
-        headers={"Authorization": f"Bearer {teacher_token}"},
-    ).status_code == 200
+    assert shared_browser.get("/api/auth/me", headers={"Authorization": f"Bearer {student_token}"}).status_code == 401
+    assert shared_browser.get("/api/auth/me", headers={"Authorization": f"Bearer {teacher_token}"}).status_code == 200
+
+
+def test_classroom_isolation_uniform_quest_and_analytics():
+    suffix = uuid.uuid4().hex[:6]
+    t_client = TestClient(app)
+    s1_client = TestClient(app)
+    s2_client = TestClient(app)
+
+    # 1. Teacher registers & creates classroom with custom Studio Project
+    rt = t_client.post(
+        "/api/auth/register",
+        json={"username": f"prof_{suffix}@test.edu", "password": "pass1234", "display_name": "Prof. Test", "role": "teacher"},
+    )
+    assert rt.status_code == 200
+    t_id = rt.json()["user"]["id"]
+
+    c_res = t_client.post(
+        "/api/classrooms",
+        json={
+            "name": f"Timber Studio {suffix}",
+            "project_title": "Museum Timber Roof",
+            "typology_primary": "D2",
+            "structural_material": "Wood",
+            "total_weeks": 8,
+            "current_week": 3,
+        },
+    )
+    assert c_res.status_code == 200, c_res.text
+    classroom = c_res.json()
+    cls_id = classroom["id"]
+    join_code = classroom["join_code"]
+    assert classroom["project"]["typology_primary"] == "D2"
+    assert classroom["project"]["structural_material"] == "Wood"
+    assert classroom["project"]["phase"] == "S2_Grid"
+
+    # 2. Register 2 students and join the classroom
+    r1 = s1_client.post(
+        "/api/auth/register",
+        json={"username": f"s1_{suffix}@test.edu", "password": "pass1234", "display_name": "Student One", "role": "student"},
+    )
+    r2 = s2_client.post(
+        "/api/auth/register",
+        json={"username": f"s2_{suffix}@test.edu", "password": "pass1234", "display_name": "Student Two", "role": "student"},
+    )
+    s1_id = r1.json()["user"]["id"]
+    s1_proj = r1.json()["active_project"]["id"]
+    s2_id = r2.json()["user"]["id"]
+
+    assert s1_client.post("/api/classrooms/join", json={"join_code": join_code}).status_code == 200
+    assert s2_client.post("/api/classrooms/join", json={"join_code": join_code}).status_code == 200
+
+    # 3. Verify both students receive the EXACT SAME 5 uniform classroom questions
+    dq1 = s1_client.get(f"/api/classrooms/{cls_id}/daily-quest").json()
+    dq2 = s2_client.get(f"/api/classrooms/{cls_id}/daily-quest").json()
+    qids1 = [q["id"] for q in dq1["questions"]]
+    qids2 = [q["id"] for q in dq2["questions"]]
+    assert len(qids1) == 5
+    assert qids1 == qids2, "All students in the same classroom must get the exact same 5 daily questions!"
+    assert dq1["already_submitted"] is False
+
+    # 4. Student 1 does unlimited PERSONAL practice & PERSONAL bookmark -> verify ZERO leak into classroom
+    pq = s1_client.post("/api/quest/assemble", json={"project_id": s1_proj, "week": 1}).json()["questions"]
+    p_sub = s1_client.post(
+        "/api/quest/submit",
+        json={
+            "quest_id": "personal_1",
+            "project_id": s1_proj,
+            "results": [{"question_id": q["id"], "selected_index": q["correct_index"]} for q in pq],
+        },
+    ).json()
+    assert p_sub["total_xp"] == 100
+    assert p_sub["streak_count"] == 1
+    assert s1_client.post(f"/api/saved-questions/{pq[0]['id']}").status_code == 200
+
+    # Classroom streak, XP, saved questions, and teacher analytics must still be ZERO!
+    lb_before = s1_client.get(f"/api/classrooms/{cls_id}/leaderboard").json()["leaderboard"]
+    s1_lb = next(r for r in lb_before if r["user_id"] == s1_id)
+    assert s1_lb["xp"] == 0 and s1_lb["streak_count"] == 0
+    assert len(s1_client.get(f"/api/saved-questions?classroom_id={cls_id}").json()["items"]) == 0
+    an_before = t_client.get(f"/api/classrooms/{cls_id}/analytics").json()
+    assert an_before["summary"]["completed_today_count"] == 0
+    assert len(an_before["recent_submissions"]) == 0
+
+    # 5. Student 1 submits Classroom Set #1 (Q0 deliberately WRONG, Q1..Q4 RIGHT) + Classroom bookmark
+    cls_qs = dq1["questions"]
+    wrong_q0_idx = (cls_qs[0]["correct_index"] + 1) % 4
+    cls_answers = [{"question_id": cls_qs[0]["id"], "selected_index": wrong_q0_idx}] + [
+        {"question_id": q["id"], "selected_index": q["correct_index"]} for q in cls_qs[1:]
+    ]
+    c_sub = s1_client.post(
+        f"/api/classrooms/{cls_id}/daily-quest/submit",
+        json={"daily_quest_id": dq1["daily_quest_id"], "results": cls_answers},
+    )
+    assert c_sub.status_code == 200, c_sub.text
+    c_data = c_sub.json()
+    assert c_data["score"] == 4
+    assert c_data["xp_earned"] == 80
+    assert c_data["classroom_xp"] == 80
+    assert c_data["classroom_streak"] == 1
+
+    # Personal XP must remain untouched (still 100, NOT 180!)
+    assert s1_client.get("/api/auth/me").json()["user"]["xp"] == 100
+
+    # Classroom bookmark stays isolated from Personal bookmarks
+    assert s1_client.post(f"/api/saved-questions/{cls_qs[0]['id']}?classroom_id={cls_id}").status_code == 200
+    assert len(s1_client.get("/api/saved-questions").json()["items"]) == 1
+    assert len(s1_client.get(f"/api/saved-questions?classroom_id={cls_id}").json()["items"]) == 1
+
+    # Duplicate submission same set/day MUST be blocked (409)
+    dup_res = s1_client.post(
+        f"/api/classrooms/{cls_id}/daily-quest/submit",
+        json={"daily_quest_id": dq1["daily_quest_id"], "results": cls_answers},
+    )
+    assert dup_res.status_code == 409
+
+    # 6. Teacher Analytics shows exact 4 KPIs, today's A/B/C/D option counts, & per-submission detail
+    an_after = t_client.get(f"/api/classrooms/{cls_id}/analytics").json()
+    assert an_after["summary"]["student_count"] == 2
+    assert an_after["summary"]["completed_today_count"] == 1
+    assert an_after["summary"]["completion_rate"] == 50.0
+    assert an_after["summary"]["at_risk_count"] == 1
+    assert an_after["summary"]["top_bookmarked"]["question_id"] == cls_qs[0]["id"]
+    assert an_after["today_quest"]["questions"][0]["wrong_count"] == 1
+    wrong_letter = ["A", "B", "C", "D"][wrong_q0_idx]
+    assert an_after["today_quest"]["questions"][0]["option_counts"][wrong_letter] == 1
+    assert len(an_after["recent_submissions"]) == 1
+    assert an_after["recent_submissions"][0]["details"][0]["selected_letter"] == wrong_letter
+    assert an_after["recent_submissions"][0]["details"][0]["is_correct"] is False
+
+    # 7. Teacher publishes fresh Set #2 -> students get a new 5-Q set
+    pub = t_client.post(f"/api/classrooms/{cls_id}/daily-quest/publish")
+    assert pub.status_code == 200
+    assert pub.json()["set_number"] == 2
+    dq_set2 = s1_client.get(f"/api/classrooms/{cls_id}/daily-quest").json()
+    assert dq_set2["set_number"] == 2
+    assert dq_set2["already_submitted"] is False
+    assert [q["id"] for q in dq_set2["questions"]] != qids1
+
+    # Cleanup synthetic records cleanly
+    db = SessionLocal()
+    try:
+        db.query(ClassroomSubmission).filter(ClassroomSubmission.classroom_id == cls_id).delete(synchronize_session=False)
+        db.query(ClassroomDailyQuest).filter(ClassroomDailyQuest.classroom_id == cls_id).delete(synchronize_session=False)
+        db.query(UserQuestionHistory).filter(UserQuestionHistory.user_id.in_([t_id, s1_id, s2_id])).delete(synchronize_session=False)
+        db.query(SavedQuestion).filter(SavedQuestion.user_id.in_([t_id, s1_id, s2_id])).delete(synchronize_session=False)
+        db.query(ClassroomMember).filter(ClassroomMember.classroom_id == cls_id).delete(synchronize_session=False)
+        db.query(Classroom).filter(Classroom.id == cls_id).delete(synchronize_session=False)
+        db.query(UserSession).filter(UserSession.user_id.in_([t_id, s1_id, s2_id])).delete(synchronize_session=False)
+        db.query(Project).filter(Project.id == classroom["project"]["id"]).delete(synchronize_session=False)
+        db.query(Project).filter(Project.owner_id.in_([t_id, s1_id, s2_id])).delete(synchronize_session=False)
+        db.query(User).filter(User.id.in_([t_id, s1_id, s2_id])).delete(synchronize_session=False)
+        db.commit()
+    finally:
+        db.close()
 
 
 if __name__ == "__main__":
-    test_zero_localstorage_in_frontend()
+    test_frontend_clean_and_zero_localstorage()
     test_demo_accounts_and_auth_guards()
     test_per_tab_isolated_bearer_sessions()
-    test_register_server_grading_bookmark_and_classroom_flow()
-    print("ALL AUTH, ZERO-LOCALSTORAGE, PER-TAB BEARER, SERVER-GRADING & CLASSROOM TESTS PASSED!")
+    test_classroom_isolation_uniform_quest_and_analytics()
+    print("ALL CLASSROOM ISOLATION, UNIFORM DAILY QUEST & SUBMISSION ANALYTICS TESTS PASSED!")

@@ -210,6 +210,7 @@ def assemble_daily_quest(
     override_typology: str | None = None,
     user_id: str | None = None,
     override_material: str | None = None,
+    exclude_ids: set[str] | None = None,
 ) -> dict:
     """Assemble a disciplined 5-Slot (+Bonus) daily quest with v2 multi-phase & priority rules."""
     total_weeks = max(1, project.total_weeks or 8)
@@ -232,14 +233,17 @@ def assemble_daily_quest(
     all_questions = db.query(Question).all()
     history_map = _load_user_history_map(db, user_id, project.id)
 
+    excluded_set = set(exclude_ids or set())
     selected_ids: set[str] = set()
     quest_questions: list[dict] = []
 
     def unused(pool: list[Question]) -> list[Question]:
-        return [q for q in pool if q.id not in selected_ids]
+        fresh = [q for q in pool if q.id not in selected_ids and q.id not in excluded_set]
+        return fresh or [q for q in pool if q.id not in selected_ids]
 
     def by_subject(subj: str) -> list[Question]:
-        return [q for q in all_questions if q.id not in selected_ids and q.subject == subj]
+        fresh = [q for q in all_questions if q.id not in selected_ids and q.id not in excluded_set and q.subject == subj]
+        return fresh or [q for q in all_questions if q.id not in selected_ids and q.subject == subj]
 
     trivia_all = [q for q in all_questions if "General_Trivia" in _load_json_list(q.phases)]
 

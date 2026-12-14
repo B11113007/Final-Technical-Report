@@ -32,18 +32,19 @@ class UserSession(Base):
 
 
 class SavedQuestion(Base):
-    """Per-user bookmarked questions stored centrally in the cloud database."""
+    """Per-user bookmarked questions strictly isolated between Personal (None) & Classroom."""
 
     __tablename__ = "saved_questions"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     user_id = Column(Text, nullable=False, index=True)
     question_id = Column(Text, nullable=False, index=True)
+    classroom_id = Column(Text, nullable=True, index=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Classroom(Base):
-    """Studio classroom managed by a teacher with a unique 6-character invite code."""
+    """Studio classroom managed by a teacher with a unique 6-character invite code & design project."""
 
     __tablename__ = "classrooms"
 
@@ -52,18 +53,57 @@ class Classroom(Base):
     description = Column(Text, nullable=True)
     join_code = Column(Text, nullable=False, unique=True, index=True)
     teacher_id = Column(Text, nullable=False, index=True)
+    project_id = Column(Text, nullable=True, index=True)
     created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class ClassroomMember(Base):
-    """Student membership mapping between users and classrooms."""
+    """Student membership mapping with isolated classroom XP and daily streak."""
 
     __tablename__ = "classroom_members"
 
     id = Column(Integer, primary_key=True, autoincrement=True)
     classroom_id = Column(Text, nullable=False, index=True)
     user_id = Column(Text, nullable=False, index=True)
+    classroom_xp = Column(Integer, nullable=False, default=0)
+    classroom_streak = Column(Integer, nullable=False, default=0)
+    last_completed_date = Column(Text, nullable=True)
     joined_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class ClassroomDailyQuest(Base):
+    """Shared daily 5-question set for an entire classroom (same 5 questions for all students)."""
+
+    __tablename__ = "classroom_daily_quests"
+
+    id = Column(Text, primary_key=True, index=True)
+    classroom_id = Column(Text, nullable=False, index=True)
+    quest_date = Column(Text, nullable=False, index=True)
+    set_number = Column(Integer, nullable=False, default=1)
+    week = Column(Integer, nullable=False, default=1)
+    phase = Column(Text, nullable=False, default="S1_Site")
+    question_ids = Column(Text, nullable=False, default="[]")
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class ClassroomSubmission(Base):
+    """Individual student's full 5-question answer record inside a classroom."""
+
+    __tablename__ = "classroom_submissions"
+
+    id = Column(Text, primary_key=True, index=True)
+    classroom_id = Column(Text, nullable=False, index=True)
+    daily_quest_id = Column(Text, nullable=False, index=True)
+    user_id = Column(Text, nullable=False, index=True)
+    quest_date = Column(Text, nullable=False, index=True)
+    set_number = Column(Integer, nullable=False, default=1)
+    week = Column(Integer, nullable=False, default=1)
+    phase = Column(Text, nullable=False, default="S1_Site")
+    score = Column(Integer, nullable=False, default=0)
+    total_questions = Column(Integer, nullable=False, default=5)
+    xp_earned = Column(Integer, nullable=False, default=0)
+    details_json = Column(Text, nullable=False, default="[]")
+    submitted_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
 
 
 class Project(Base):

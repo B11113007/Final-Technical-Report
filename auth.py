@@ -90,27 +90,47 @@ def clear_session_cookie(response: Response) -> None:
     response.delete_cookie(key=COOKIE_NAME, path="/", samesite="lax")
 
 
-def get_effective_streak(user: User, today_str: Optional[str] = None) -> int:
-    """Return active streak count (0 if user missed yesterday and hasn't completed today)."""
+def get_effective_streak_from_values(
+    streak_count: int | None,
+    last_completed_date: str | None,
+    today_str: Optional[str] = None,
+) -> int:
+    """Return active streak count (0 if missed yesterday and not completed today)."""
     today = today_str or get_taipei_today_str()
     yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
-    if user.last_completed_date in (today, yesterday):
-        return max(0, int(user.streak_count or 0))
+    if last_completed_date in (today, yesterday):
+        return max(0, int(streak_count or 0))
     return 0
 
 
-def update_user_streak(user: User, today_str: Optional[str] = None) -> tuple[int, bool]:
-    """Enforce server-side Duolingo-style max +1 streak per calendar day."""
+def compute_next_streak(
+    streak_count: int | None,
+    last_completed_date: str | None,
+    today_str: Optional[str] = None,
+) -> tuple[int, str, bool]:
+    """Compute next (streak_count, last_completed_date, incremented) capping at +1/day."""
     today = today_str or get_taipei_today_str()
     yesterday = (date.fromisoformat(today) - timedelta(days=1)).isoformat()
-    if user.last_completed_date == today:
-        return max(1, int(user.streak_count or 1)), False
-    if user.last_completed_date == yesterday:
-        user.streak_count = max(1, int(user.streak_count or 0) + 1)
-    else:
-        user.streak_count = 1
-    user.last_completed_date = today
-    return user.streak_count, True
+    if last_completed_date == today:
+        return max(1, int(streak_count or 1)), today, False
+    if last_completed_date == yesterday:
+        return max(1, int(streak_count or 0) + 1), today, True
+    return 1, today, True
+
+
+def get_effective_streak(user: User, today_str: Optional[str] = None) -> int:
+    """Return active personal streak count for a User."""
+    return get_effective_streak_from_values(user.streak_count, user.last_completed_date, today_str)
+
+
+def update_user_streak(user: User, today_str: Optional[str] = None) -> tuple[int, bool]:
+    """Enforce server-side Duolingo-style max +1 personal streak per calendar day."""
+    next_count, next_date, incremented = compute_next_streak(
+        user.streak_count, user.last_completed_date, today_str
+    )
+    user.streak_count = next_count
+    user.last_completed_date = next_date
+    return next_count, incremented
 
 
 def extract_request_token(request: Request) -> Optional[str]:

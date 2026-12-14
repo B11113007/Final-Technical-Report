@@ -146,10 +146,49 @@ class LoginRequest(BaseModel):
 
 
 class ClassroomCreateRequest(BaseModel):
-    """Instructor payload to create a new studio classroom."""
+    """Instructor payload to create a new studio classroom & assign its design project."""
 
     name: str = Field(..., min_length=2, max_length=80)
     description: Optional[str] = Field(None, max_length=200)
+    project_title: Optional[str] = Field(None, max_length=120)
+    typology_primary: str = Field("H2")
+    typology_secondary: Optional[str] = None
+    structural_material: str = Field("RC")
+    total_weeks: int = Field(8, ge=1, le=16)
+    current_week: int = Field(1, ge=1, le=16)
+    features: ProjectFeatures = Field(default_factory=ProjectFeatures)
+
+    @field_validator("typology_primary", "typology_secondary", mode="before")
+    @classmethod
+    def _clean_cls_typology(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_typology_code(v)
+
+    @field_validator("structural_material", mode="before")
+    @classmethod
+    def _clean_cls_material(cls, v: Optional[str]) -> str:
+        return normalize_structural_material(v)
+
+
+class ClassroomProjectUpdateRequest(BaseModel):
+    """Instructor payload to update a classroom's assigned studio project parameters."""
+
+    title: Optional[str] = Field(None, min_length=1, max_length=120)
+    typology_primary: Optional[str] = None
+    typology_secondary: Optional[str] = None
+    structural_material: Optional[str] = None
+    total_weeks: Optional[int] = Field(None, ge=1, le=16)
+    current_week: Optional[int] = Field(None, ge=1, le=16)
+    features: Optional[ProjectFeatures] = None
+
+    @field_validator("typology_primary", "typology_secondary", mode="before")
+    @classmethod
+    def _clean_upd_typology(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_typology_code(v)
+
+    @field_validator("structural_material", mode="before")
+    @classmethod
+    def _clean_upd_material(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_structural_material(v) if v is not None else None
 
 
 class ClassroomJoinRequest(BaseModel):
@@ -161,3 +200,18 @@ class ClassroomJoinRequest(BaseModel):
     @classmethod
     def _clean_code(cls, v: str) -> str:
         return v.strip().upper()
+
+
+class ClassroomAnswerItem(BaseModel):
+    """Single student answer within a classroom's shared 5-question daily set."""
+
+    question_id: str
+    selected_index: int = Field(..., ge=0, le=3)
+    is_relevant: Optional[bool] = False
+
+
+class ClassroomDailySubmitRequest(BaseModel):
+    """Student submission for today's shared classroom 5-question quest."""
+
+    daily_quest_id: str
+    results: List[ClassroomAnswerItem]

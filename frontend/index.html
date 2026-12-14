@@ -50,7 +50,6 @@
       return (elapsedDays % 7) + 1;
     }
 
-    // Built-in schema fallback for Taiwan 24 official building use groups (live loaded via GET /api/typologies)
     const FALLBACK_TYPOLOGIES = [
       { code: "A1", label: "A-1 · Assembly & Performing Arts" },
       { code: "A2", label: "A-2 · Transportation Terminals" },
@@ -159,7 +158,7 @@
       // --- AUTH & CLOUD USER STATE ---
       const [authChecking, setAuthChecking] = useState(true);
       const [currentUser, setCurrentUser] = useState(null);
-      const [authMode, setAuthMode] = useState("login"); // 'login' | 'register'
+      const [authMode, setAuthMode] = useState("login");
       const [authForm, setAuthForm] = useState({
         username: "",
         password: "",
@@ -174,19 +173,19 @@
       const [apiError, setApiError] = useState("");
       const [typologyCatalog, setTypologyCatalog] = useState(FALLBACK_TYPOLOGIES);
 
-      // --- CLOUD SAVED QUESTIONS ---
+      // --- PERSONAL SAVED QUESTIONS (Strictly Isolated) ---
       const [savedQuestions, setSavedQuestions] = useState([]);
       const [revealedSavedIds, setRevealedSavedIds] = useState({});
 
-      // --- STUDENT PROJECT & QUEST STATE ---
+      // --- PERSONAL STUDENT PROJECT & QUEST STATE (Strictly Isolated) ---
       const [screen, setScreen] = useState("onboarding"); // 'onboarding' | 'confirm' | 'quest' | 'summary' | 'saved' | 'classroom'
       const [uploadError, setUploadError] = useState("");
       const [isParsing, setIsParsing] = useState(false);
       const [isSaving, setIsSaving] = useState(false);
       const [profile, setProfile] = useState({
         id: "",
-        file_name: "Studio Project",
-        title: "My Architecture Studio Project",
+        file_name: "Personal Studio Project",
+        title: "My Personal Studio Project",
         country: "TW",
         typology_primary: "H2",
         typology_secondary: "",
@@ -209,7 +208,7 @@
       const [answersLog, setAnswersLog] = useState([]);
       const [checkedTips, setCheckedTips] = useState({});
 
-      // --- CLASSROOM COMMUNITY & TEACHER ANALYTICS STATE ---
+      // --- CLASSROOM COMMUNITY, DAILY 5-Q QUEST & TEACHER WORKSPACE ---
       const [classrooms, setClassrooms] = useState([]);
       const [selectedClassroomId, setSelectedClassroomId] = useState("");
       const [leaderboardData, setLeaderboardData] = useState(null);
@@ -217,8 +216,36 @@
       const [joinCodeInput, setJoinCodeInput] = useState("");
       const [classroomNotice, setClassroomNotice] = useState("");
       const [classroomError, setClassroomError] = useState("");
-      const [teacherTab, setTeacherTab] = useState("analytics"); // 'analytics' | 'leaderboard' | 'manage'
-      const [newClassForm, setNewClassForm] = useState({ name: "", description: "" });
+
+      // Student Classroom Isolated State
+      const [classroomSubTab, setClassroomSubTab] = useState("quest"); // 'quest' | 'leaderboard' | 'saved'
+      const [classroomQuestData, setClassroomQuestData] = useState(null);
+      const [clsQIndex, setClsQIndex] = useState(0);
+      const [clsSelectedOpt, setClsSelectedOpt] = useState(null);
+      const [clsHasChecked, setClsHasChecked] = useState(false);
+      const [clsAnswersLog, setClsAnswersLog] = useState([]);
+      const [isSubmittingCls, setIsSubmittingCls] = useState(false);
+      const [classroomSavedQuestions, setClassroomSavedQuestions] = useState([]);
+      const [revealedClsSavedIds, setRevealedClsSavedIds] = useState({});
+
+      // Teacher Tabs & Controls
+      const [teacherTab, setTeacherTab] = useState("analytics"); // 'analytics' | 'submissions' | 'leaderboard' | 'manage'
+      const [submissionFilterUserId, setSubmissionFilterUserId] = useState("ALL");
+      const [expandedSubmissions, setExpandedSubmissions] = useState({});
+      const [isPublishingSet, setIsPublishingSet] = useState(false);
+      const [isSavingClassProj, setIsSavingClassProj] = useState(false);
+      const [newClassForm, setNewClassForm] = useState({
+        name: "",
+        description: "",
+        project_title: "",
+        typology_primary: "H2",
+        typology_secondary: "",
+        structural_material: "RC",
+        total_weeks: 8,
+        current_week: 1,
+        feature_flags: []
+      });
+      const [editClassProj, setEditClassProj] = useState(null);
       const [isCreatingClass, setIsCreatingClass] = useState(false);
       const [copiedCode, setCopiedCode] = useState("");
 
@@ -237,13 +264,28 @@
         }
       }, []);
 
-      const refreshSavedQuestions = useCallback(async () => {
+      const refreshPersonalSaved = useCallback(async () => {
         try {
           const res = await apiFetch("/api/saved-questions");
           if (!res.ok) return;
           const data = await res.json();
           if (Array.isArray(data.items)) {
             setSavedQuestions(data.items);
+          }
+        } catch (e) {}
+      }, []);
+
+      const refreshClassroomSaved = useCallback(async (classroomId) => {
+        if (!classroomId) {
+          setClassroomSavedQuestions([]);
+          return;
+        }
+        try {
+          const res = await apiFetch(`/api/saved-questions?classroom_id=${encodeURIComponent(classroomId)}`);
+          if (!res.ok) return;
+          const data = await res.json();
+          if (Array.isArray(data.items)) {
+            setClassroomSavedQuestions(data.items);
           }
         } catch (e) {}
       }, []);
@@ -263,27 +305,56 @@
         } catch (e) {}
       }, []);
 
-      const loadClassroomDetail = useCallback(async (classroomId, role) => {
-        if (!classroomId) {
-          setLeaderboardData(null);
-          setAnalyticsData(null);
-          return;
-        }
-        try {
-          const lbRes = await apiFetch(`/api/classrooms/${encodeURIComponent(classroomId)}/leaderboard`);
-          if (lbRes.ok) {
-            setLeaderboardData(await lbRes.json());
-          }
-          if (role === "teacher") {
-            const anRes = await apiFetch(`/api/classrooms/${encodeURIComponent(classroomId)}/analytics`);
-            if (anRes.ok) {
-              setAnalyticsData(await anRes.json());
-            }
-          } else {
+      const loadClassroomDetail = useCallback(
+        async (classroomId, role) => {
+          if (!classroomId) {
+            setLeaderboardData(null);
             setAnalyticsData(null);
+            setClassroomQuestData(null);
+            setClassroomSavedQuestions([]);
+            return;
           }
-        } catch (e) {}
-      }, []);
+          try {
+            const lbRes = await apiFetch(`/api/classrooms/${encodeURIComponent(classroomId)}/leaderboard`);
+            if (lbRes.ok) {
+              setLeaderboardData(await lbRes.json());
+            }
+            if (role === "teacher") {
+              const anRes = await apiFetch(`/api/classrooms/${encodeURIComponent(classroomId)}/analytics`);
+              if (anRes.ok) {
+                const anJson = await anRes.json();
+                setAnalyticsData(anJson);
+                if (anJson.classroom?.project) {
+                  const p = anJson.classroom.project;
+                  setEditClassProj({
+                    classroom_id: classroomId,
+                    title: p.title || "",
+                    typology_primary: p.typology_primary || "H2",
+                    typology_secondary: p.typology_secondary || "",
+                    structural_material: p.structural_material || "RC",
+                    total_weeks: p.total_weeks || 8,
+                    current_week: p.effective_week || p.current_week || 1,
+                    feature_flags: Array.isArray(p.feature_flags) ? p.feature_flags : []
+                  });
+                }
+              }
+            } else {
+              setAnalyticsData(null);
+              const dqRes = await apiFetch(`/api/classrooms/${encodeURIComponent(classroomId)}/daily-quest`);
+              if (dqRes.ok) {
+                const dqJson = await dqRes.json();
+                setClassroomQuestData(dqJson);
+                setClsQIndex(0);
+                setClsSelectedOpt(null);
+                setClsHasChecked(false);
+                setClsAnswersLog([]);
+              }
+              refreshClassroomSaved(classroomId);
+            }
+          } catch (e) {}
+        },
+        [refreshClassroomSaved]
+      );
 
       const applyAuthPayload = useCallback(
         (payload) => {
@@ -299,7 +370,7 @@
             setProfile((prev) => ({
               ...prev,
               id: proj.id || prev.id,
-              file_name: proj.title || "Cloud Project",
+              file_name: proj.title || "Personal Project",
               title: proj.title || prev.title,
               country: proj.country || "TW",
               typology_primary: proj.typology_primary || "H2",
@@ -312,10 +383,10 @@
               warnings: []
             }));
           }
-          refreshSavedQuestions();
+          refreshPersonalSaved();
           refreshClassrooms();
         },
-        [refreshSavedQuestions, refreshClassrooms]
+        [refreshPersonalSaved, refreshClassrooms]
       );
 
       const bootstrapSession = useCallback(async () => {
@@ -379,7 +450,7 @@
           }
           setQuestQuestions([]);
           setAnswersLog([]);
-          setScreen("onboarding");
+          setScreen(data.user?.role === "student" ? "onboarding" : "onboarding");
           setTeacherTab("analytics");
           applyAuthPayload(data);
         } catch (err) {
@@ -428,10 +499,12 @@
         clearTabToken();
         setCurrentUser(null);
         setSavedQuestions([]);
+        setClassroomSavedQuestions([]);
         setClassrooms([]);
         setSelectedClassroomId("");
         setLeaderboardData(null);
         setAnalyticsData(null);
+        setClassroomQuestData(null);
         setQuestQuestions([]);
         setAnswersLog([]);
         setSidebarOpen(false);
@@ -446,48 +519,65 @@
       const activeStageGuide = STUDIO_STAGE_GUIDE.find((s) => s.code === currentPhase) || STUDIO_STAGE_GUIDE[0];
 
       const isQuestionSaved = (qid) => savedQuestions.some((item) => item.id === qid);
+      const isClassroomQuestionSaved = (qid) => classroomSavedQuestions.some((item) => item.id === qid);
 
-      const toggleSavedQuestion = async (q) => {
+      const toggleSavedQuestion = async (q, classroomId = null) => {
         if (!q || !q.id) return;
-        const alreadySaved = isQuestionSaved(q.id);
+        const isCls = Boolean(classroomId);
+        const alreadySaved = isCls ? isClassroomQuestionSaved(q.id) : isQuestionSaved(q.id);
+        const querySuffix = isCls ? `?classroom_id=${encodeURIComponent(classroomId)}` : "";
         try {
-          const res = await apiFetch(`/api/saved-questions/${encodeURIComponent(q.id)}`, {
+          const res = await apiFetch(`/api/saved-questions/${encodeURIComponent(q.id)}${querySuffix}`, {
             method: alreadySaved ? "DELETE" : "POST"
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const setter = isCls ? setClassroomSavedQuestions : setSavedQuestions;
           if (alreadySaved) {
-            setSavedQuestions((prev) => prev.filter((item) => item.id !== q.id));
+            setter((prev) => prev.filter((item) => item.id !== q.id));
           } else {
             const entry = {
               id: q.id,
+              subject: q.subject || "",
               stem: q.stem,
               options_list: getOptionList(q),
               correct_index: typeof q.correct_index === "number" ? q.correct_index : 0,
               design_tip: q.design_tip || "",
-              tip: getQuestionTip(q, false)
+              tip: getQuestionTip(q, false),
+              classroom_id: classroomId
             };
-            setSavedQuestions((prev) => [entry, ...prev]);
+            setter((prev) => [entry, ...prev]);
           }
-          setAnswersLog((prev) =>
-            prev.map((item) =>
-              item.question_id === q.id ? { ...item, is_relevant: !alreadySaved } : item
-            )
-          );
+          if (isCls) {
+            setClsAnswersLog((prev) =>
+              prev.map((item) =>
+                item.question_id === q.id ? { ...item, is_relevant: !alreadySaved } : item
+              )
+            );
+          } else {
+            setAnswersLog((prev) =>
+              prev.map((item) =>
+                item.question_id === q.id ? { ...item, is_relevant: !alreadySaved } : item
+              )
+            );
+          }
         } catch (err) {
           handleBackendFailure("sync bookmark to cloud", err);
         }
       };
 
-      const removeSavedQuestion = async (qid) => {
+      const removeSavedQuestion = async (qid, classroomId = null) => {
+        const isCls = Boolean(classroomId);
+        const querySuffix = isCls ? `?classroom_id=${encodeURIComponent(classroomId)}` : "";
         try {
-          const res = await apiFetch(`/api/saved-questions/${encodeURIComponent(qid)}`, {
+          const res = await apiFetch(`/api/saved-questions/${encodeURIComponent(qid)}${querySuffix}`, {
             method: "DELETE"
           });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
-          setSavedQuestions((prev) => prev.filter((item) => item.id !== qid));
-          setAnswersLog((prev) =>
-            prev.map((item) => (item.question_id === qid ? { ...item, is_relevant: false } : item))
-          );
+          if (isCls) {
+            setClassroomSavedQuestions((prev) => prev.filter((item) => item.id !== qid));
+          } else {
+            setSavedQuestions((prev) => prev.filter((item) => item.id !== qid));
+          }
         } catch (err) {
           handleBackendFailure("remove cloud bookmark", err);
         }
@@ -498,7 +588,7 @@
           ...prev,
           id: prev.id || data.project_id || "",
           file_name: data.file_name || fallbackFileName || "Manual Project Setup",
-          title: data.title || prev.title || "Studio Architecture Project",
+          title: data.title || prev.title || "Personal Studio Project",
           country: data.country || "TW",
           typology_primary: data.typology_primary || data.typology || "H2",
           typology_secondary: data.typology_secondary || "",
@@ -516,6 +606,7 @@
         setApiError(`Failed to ${actionLabel}: Please verify connection to StudioQuest server.`);
       };
 
+      // --- PERSONAL QUEST HANDLERS ---
       const handleFileValidation = async (file) => {
         setUploadError("");
         setApiError("");
@@ -528,10 +619,7 @@
         try {
           const formData = new FormData();
           formData.append("file", file);
-          const res = await apiFetch("/api/syllabus/parse", {
-            method: "POST",
-            body: formData
-          });
+          const res = await apiFetch("/api/syllabus/parse", { method: "POST", body: formData });
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           const data = await res.json();
           applyParsedDraft(data, file.name);
@@ -566,7 +654,7 @@
         setProfile((prev) => ({
           ...prev,
           file_name: "Manual Setup (No PDF)",
-          title: prev.title || "My Architecture Studio Project",
+          title: prev.title || "My Personal Studio Project",
           typology_primary: prev.typology_primary || "H2",
           structural_material: prev.structural_material || "RC",
           total_weeks: prev.total_weeks || 8,
@@ -589,7 +677,7 @@
         try {
           const projPayload = {
             id: profile.id || null,
-            title: profile.title.trim() || "Architecture Studio Project",
+            title: profile.title.trim() || "Personal Studio Project",
             country: profile.country || "TW",
             typology_primary: profile.typology_primary || "H2",
             typology_secondary: profile.typology_secondary || null,
@@ -638,7 +726,7 @@
           setAnswersLog([]);
           setScreen("quest");
         } catch (err) {
-          handleBackendFailure("save project and assemble quest", err);
+          handleBackendFailure("save personal project and assemble quest", err);
         } finally {
           setIsSaving(false);
         }
@@ -696,15 +784,76 @@
           if (typeof submitData.total_xp === "number") setXp(submitData.total_xp);
           if (typeof submitData.streak_count === "number") setStreakCount(submitData.streak_count);
           setStreakIncrementedToday(!!submitData.streak_incremented);
-          if (selectedClassroomId) {
-            loadClassroomDetail(selectedClassroomId, currentUser?.role);
-          }
           setScreen("summary");
         } catch (err) {
-          handleBackendFailure("submit quest results", err);
+          handleBackendFailure("submit personal quest results", err);
         }
       };
 
+      // --- STUDENT CLASSROOM SHARED DAILY 5-Q HANDLERS ---
+      const clsQuestions = classroomQuestData?.questions || [];
+      const currentClsQuestion = clsQuestions[clsQIndex] || null;
+      const currentClsOptions = getOptionList(currentClsQuestion);
+      const latestClsLog = clsAnswersLog[clsAnswersLog.length - 1];
+
+      const handleCheckClsAnswer = () => {
+        if (clsSelectedOpt === null || clsHasChecked || !currentClsQuestion) return;
+        const isCorrect = clsSelectedOpt === currentClsQuestion.correct_index;
+        setClsHasChecked(true);
+        const tip = getQuestionTip(currentClsQuestion, isCorrect);
+        const saved = isClassroomQuestionSaved(currentClsQuestion.id);
+        setClsAnswersLog((prev) => [
+          ...prev,
+          {
+            question_id: currentClsQuestion.id,
+            selected_index: clsSelectedOpt,
+            stem: currentClsQuestion.stem,
+            is_correct: isCorrect,
+            is_relevant: saved,
+            tip
+          }
+        ]);
+      };
+
+      const handleNextClsQuestion = async () => {
+        if (clsQIndex < clsQuestions.length - 1) {
+          setClsQIndex((prev) => prev + 1);
+          setClsSelectedOpt(null);
+          setClsHasChecked(false);
+          return;
+        }
+        setIsSubmittingCls(true);
+        setClassroomError("");
+        try {
+          const res = await apiFetch(`/api/classrooms/${encodeURIComponent(selectedClassroomId)}/daily-quest/submit`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              daily_quest_id: classroomQuestData.daily_quest_id,
+              results: clsAnswersLog.map((a) => ({
+                question_id: a.question_id,
+                selected_index: a.selected_index,
+                is_relevant: isClassroomQuestionSaved(a.question_id) || !!a.is_relevant
+              }))
+            })
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setClassroomError(data.detail || `Submit failed (HTTP ${res.status})`);
+            return;
+          }
+          setClassroomNotice(
+            `Submitted! Scored ${data.score}/${data.total_questions} (+${data.xp_earned} Class XP). Class Streak: ${data.classroom_streak}d!`
+          );
+          await loadClassroomDetail(selectedClassroomId, currentUser?.role);
+        } catch (err) {
+          setClassroomError("Network error while submitting classroom quest.");
+        } finally {
+          setIsSubmittingCls(false);
+        }
+      };
+
+      // --- CLASSROOM MANAGEMENT HANDLERS ---
       const handleJoinClassroom = async (e) => {
         e.preventDefault();
         setClassroomError("");
@@ -724,6 +873,7 @@
           }
           setJoinCodeInput("");
           setClassroomNotice(`Joined "${data.classroom?.name}"!`);
+          setClassroomSubTab("quest");
           await refreshClassrooms(data.classroom?.id);
           if (data.classroom?.id) {
             loadClassroomDetail(data.classroom.id, currentUser?.role);
@@ -748,24 +898,84 @@
         }
       };
 
+      const handleTeacherPdfUpload = async (file, targetMode) => {
+        if (!file) return;
+        setClassroomError("");
+        try {
+          const formData = new FormData();
+          formData.append("file", file);
+          const res = await apiFetch("/api/syllabus/parse", { method: "POST", body: formData });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          const data = await res.json();
+          if (targetMode === "create") {
+            setNewClassForm((prev) => ({
+              ...prev,
+              project_title: data.title || prev.project_title,
+              typology_primary: data.typology_primary || "H2",
+              typology_secondary: data.typology_secondary || "",
+              total_weeks: data.total_weeks || 8,
+              current_week: data.current_week || 1,
+              feature_flags: Array.isArray(data.feature_flags) ? data.feature_flags : []
+            }));
+          } else if (editClassProj) {
+            setEditClassProj((prev) => ({
+              ...prev,
+              title: data.title || prev.title,
+              typology_primary: data.typology_primary || "H2",
+              typology_secondary: data.typology_secondary || "",
+              total_weeks: data.total_weeks || 8,
+              current_week: data.current_week || 1,
+              feature_flags: Array.isArray(data.feature_flags) ? data.feature_flags : []
+            }));
+          }
+          setClassroomNotice(`Extracted brief "${data.title}" from PDF.`);
+        } catch (err) {
+          setClassroomError("Could not parse PDF brief.");
+        }
+      };
+
       const handleCreateClassroom = async (e) => {
         e.preventDefault();
         setClassroomError("");
         setClassroomNotice("");
         if (!newClassForm.name.trim()) return;
         setIsCreatingClass(true);
+        const featuresObj = {};
+        FEATURE_FLAG_IDS.forEach((f) => {
+          featuresObj[f] = (newClassForm.feature_flags || []).includes(f);
+        });
         try {
           const res = await apiFetch("/api/classrooms", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
-            body: JSON.stringify(newClassForm)
+            body: JSON.stringify({
+              name: newClassForm.name,
+              description: newClassForm.description,
+              project_title: newClassForm.project_title || `${newClassForm.name.trim()} Studio`,
+              typology_primary: newClassForm.typology_primary || "H2",
+              typology_secondary: newClassForm.typology_secondary || null,
+              structural_material: newClassForm.structural_material || "RC",
+              total_weeks: Number(newClassForm.total_weeks) || 8,
+              current_week: Number(newClassForm.current_week) || 1,
+              features: featuresObj
+            })
           });
           const data = await res.json().catch(() => ({}));
           if (!res.ok) {
             setClassroomError(data.detail || "Failed to create classroom.");
             return;
           }
-          setNewClassForm({ name: "", description: "" });
+          setNewClassForm({
+            name: "",
+            description: "",
+            project_title: "",
+            typology_primary: "H2",
+            typology_secondary: "",
+            structural_material: "RC",
+            total_weeks: 8,
+            current_week: 1,
+            feature_flags: []
+          });
           setClassroomNotice(`Created "${data.name}"! Share invite code: ${data.join_code}`);
           await refreshClassrooms(data.id);
           setTeacherTab("analytics");
@@ -773,6 +983,73 @@
           setClassroomError("Network error while creating classroom.");
         } finally {
           setIsCreatingClass(false);
+        }
+      };
+
+      const handleSaveClassroomProject = async (e, publishImmediately = false) => {
+        if (e) e.preventDefault();
+        if (!editClassProj || !selectedClassroomId) return;
+        setClassroomError("");
+        setClassroomNotice("");
+        setIsSavingClassProj(true);
+        const featuresObj = {};
+        FEATURE_FLAG_IDS.forEach((f) => {
+          featuresObj[f] = (editClassProj.feature_flags || []).includes(f);
+        });
+        try {
+          const res = await apiFetch(`/api/classrooms/${encodeURIComponent(selectedClassroomId)}/project`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              title: editClassProj.title,
+              typology_primary: editClassProj.typology_primary,
+              typology_secondary: editClassProj.typology_secondary || null,
+              structural_material: editClassProj.structural_material,
+              total_weeks: Number(editClassProj.total_weeks) || 8,
+              current_week: Number(editClassProj.current_week) || 1,
+              features: featuresObj
+            })
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+          if (publishImmediately) {
+            const pubRes = await apiFetch(`/api/classrooms/${encodeURIComponent(selectedClassroomId)}/daily-quest/publish`, {
+              method: "POST"
+            });
+            if (!pubRes.ok) throw new Error(`HTTP ${pubRes.status}`);
+            const pubData = await pubRes.json();
+            setClassroomNotice(`Saved classroom project & published Set #${pubData.set_number} (${pubData.phase})!`);
+          } else {
+            setClassroomNotice("Saved classroom studio project! Students see the updated brief.");
+          }
+          await refreshClassrooms(selectedClassroomId);
+          await loadClassroomDetail(selectedClassroomId, "teacher");
+        } catch (err) {
+          setClassroomError("Failed to update classroom project.");
+        } finally {
+          setIsSavingClassProj(false);
+        }
+      };
+
+      const handlePublishNewSet = async () => {
+        if (!selectedClassroomId) return;
+        setClassroomError("");
+        setClassroomNotice("");
+        setIsPublishingSet(true);
+        try {
+          const res = await apiFetch(`/api/classrooms/${encodeURIComponent(selectedClassroomId)}/daily-quest/publish`, {
+            method: "POST"
+          });
+          const data = await res.json().catch(() => ({}));
+          if (!res.ok) {
+            setClassroomError(data.detail || "Failed to publish new set.");
+            return;
+          }
+          setClassroomNotice(`Published fresh Set #${data.set_number} (${data.phase} · Week ${data.week}) for the whole class!`);
+          await loadClassroomDetail(selectedClassroomId, "teacher");
+        } catch (err) {
+          setClassroomError("Network error while publishing new set.");
+        } finally {
+          setIsPublishingSet(false);
         }
       };
 
@@ -815,7 +1092,7 @@
       }
 
       // =========================================================================
-      // AUTHENTICATION GATE (Zero Browser Storage · HttpOnly Cloud Cookie)
+      // AUTHENTICATION GATE (Zero Browser Storage · Per-Tab Bearer Auth)
       // =========================================================================
       if (!currentUser) {
         return (
@@ -870,8 +1147,8 @@
                         <label className="block font-semibold text-slate-300 mb-1.5">Role</label>
                         <div className="grid grid-cols-2 gap-2">
                           {[
-                            { val: "student", title: "🎓 Student", desc: "Daily 5-Q Quest & Class Rank" },
-                            { val: "teacher", title: "🏫 Teacher", desc: "Create Class & Mistake Analytics" }
+                            { val: "student", title: "🎓 Student", desc: "Personal Practice & Class Quest" },
+                            { val: "teacher", title: "🏫 Teacher", desc: "Assign Studio & Track Mistakes" }
                           ].map((r) => (
                             <button
                               key={r.val}
@@ -935,7 +1212,6 @@
                   </button>
                 </form>
 
-                {/* Instant Demo Login Buttons */}
                 <div className="pt-4 border-t border-slate-800 space-y-2">
                   <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400 text-center">
                     One-Click Presentation Demo Accounts (ARCH26)
@@ -1005,12 +1281,14 @@
                 </div>
 
                 <nav className="p-3 space-y-1 text-xs">
+                  <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                    Personal Practice Space
+                  </div>
                   {[
-                    { id: "onboarding", label: "1. Upload / Setup", icon: "📄" },
-                    { id: "confirm", label: "2. Project Profile", icon: "📐" },
-                    { id: "quest", label: "3. Daily Quest (5 Qs)", icon: "⚡" },
-                    { id: "summary", label: "4. Study Checklist", icon: "✅" },
-                    { id: "classroom", label: "5. Classroom & Rank", icon: "🏆" }
+                    { id: "onboarding", label: "1. Personal Setup", icon: "📄" },
+                    { id: "confirm", label: "2. Personal Profile", icon: "📐" },
+                    { id: "quest", label: "3. Personal Quest", icon: "⚡" },
+                    { id: "summary", label: "4. Checklist", icon: "✅" }
                   ].map((item) => (
                     <button
                       key={item.id}
@@ -1026,21 +1304,38 @@
                     </button>
                   ))}
 
-                  <div className="pt-3 mt-3 border-t border-slate-800">
+                  <button
+                    onClick={() => navigateFromDrawer("saved")}
+                    className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between font-semibold transition text-left ${
+                      screen === "saved"
+                        ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                        : "text-amber-300 hover:bg-slate-800/70"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span>★</span>
+                      <span>Personal Saved</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/30 text-[11px] font-mono">
+                      {savedQuestions.length}
+                    </span>
+                  </button>
+
+                  <div className="pt-3 mt-3 border-t border-slate-800 space-y-1">
+                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
+                      Isolated Classroom Space
+                    </div>
                     <button
-                      onClick={() => navigateFromDrawer("saved")}
+                      onClick={() => navigateFromDrawer("classroom")}
                       className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between font-semibold transition text-left ${
-                        screen === "saved"
-                          ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
-                          : "text-amber-300 hover:bg-slate-800/70"
+                        screen === "classroom"
+                          ? "bg-emerald-500/20 text-emerald-200 border border-emerald-500/40"
+                          : "text-emerald-300 hover:bg-slate-800/70"
                       }`}
                     >
                       <span className="flex items-center gap-2.5">
-                        <span>★</span>
-                        <span>Saved Questions</span>
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/30 text-[11px] font-mono">
-                        {savedQuestions.length}
+                        <span>🏫</span>
+                        <span>Classroom Quest &amp; Rank</span>
                       </span>
                     </button>
                   </div>
@@ -1050,7 +1345,7 @@
               <div className="p-4 border-t border-slate-800 text-[11px] text-slate-400 space-y-1">
                 <div className="font-medium text-slate-300 truncate">{profile.title}</div>
                 <div>
-                  {profile.typology_primary} · Week {displayWeek}/{profile.total_weeks} · Day {dayInWeek}/7
+                  Personal · {profile.typology_primary} · Week {displayWeek}/{profile.total_weeks}
                 </div>
               </div>
             </aside>
@@ -1069,11 +1364,6 @@
                     <svg className="w-4 h-4" fill="none" stroke="currentColor" strokeWidth="2" viewBox="0 0 24 24">
                       <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
                     </svg>
-                    {savedQuestions.length > 0 && (
-                      <span className="absolute -top-1.5 -right-1.5 px-1.5 py-0.2 rounded-full bg-amber-500 text-slate-950 font-bold text-[10px]">
-                        {savedQuestions.length}
-                      </span>
-                    )}
                   </button>
                 )}
 
@@ -1085,7 +1375,6 @@
                 </div>
               </div>
 
-              {/* Right: Live Stats + Identity Pill + Logout */}
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 {!isTeacher && (
                   <>
@@ -1094,12 +1383,12 @@
                       onClick={() => setScreen("confirm")}
                       className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-indigo-500/60 font-semibold text-indigo-300 transition whitespace-nowrap"
                     >
-                      Week {displayWeek}/{profile.total_weeks} · Day {dayInWeek}
+                      Personal W{displayWeek}/{profile.total_weeks} · D{dayInWeek}
                     </button>
-                    <span className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 font-bold text-amber-400">
+                    <span title="Personal Practice Streak" className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 font-bold text-amber-400">
                       🔥 {streakCount}d
                     </span>
-                    <span className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 font-bold text-emerald-400">
+                    <span title="Personal Practice XP" className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 font-bold text-emerald-400">
                       ⚡ {xp} XP
                     </span>
                   </>
@@ -1127,12 +1416,12 @@
                 {!isTeacher ? (
                   <div className="flex items-center gap-1 text-xs">
                     {[
-                      { id: "onboarding", label: "1. Upload / Setup" },
-                      { id: "confirm", label: "2. Project Profile" },
-                      { id: "quest", label: "3. Daily Quest (5 Qs)" },
-                      { id: "summary", label: "4. Study Checklist" },
+                      { id: "onboarding", label: "1. Personal Setup" },
+                      { id: "confirm", label: "2. Personal Profile" },
+                      { id: "quest", label: "3. Personal Quest" },
+                      { id: "summary", label: "4. Checklist" },
                       { id: "saved", label: `★ Saved (${savedQuestions.length})` },
-                      { id: "classroom", label: "🏆 Classroom" }
+                      { id: "classroom", label: "🏫 Classroom" }
                     ].map((tab) => (
                       <button
                         key={tab.id}
@@ -1144,7 +1433,11 @@
                           }
                         }}
                         className={`px-3 py-1 rounded-md transition font-medium whitespace-nowrap ${
-                          screen === tab.id ? "bg-slate-800 text-white" : "text-slate-400 hover:text-slate-200"
+                          screen === tab.id
+                            ? tab.id === "classroom"
+                              ? "bg-emerald-600/25 text-emerald-200 border border-emerald-500/40"
+                              : "bg-slate-800 text-white"
+                            : "text-slate-400 hover:text-slate-200"
                         }`}
                       >
                         {tab.label}
@@ -1155,8 +1448,9 @@
                   <div className="flex items-center gap-1 text-xs">
                     {[
                       { id: "analytics", label: "📊 Mistake Analytics" },
+                      { id: "submissions", label: "📝 Student Submissions" },
                       { id: "leaderboard", label: "🏆 Class Leaderboard" },
-                      { id: "manage", label: `🏫 My Classrooms (${classrooms.length})` }
+                      { id: "manage", label: `🏫 Classrooms & Project (${classrooms.length})` }
                     ].map((tab) => (
                       <button
                         key={tab.id}
@@ -1193,18 +1487,28 @@
                 </div>
               )}
 
-              {/* SCREEN 1: ONBOARDING */}
+              {/* SCREEN 1: PERSONAL ONBOARDING */}
               {screen === "onboarding" && (
                 <div className="space-y-6">
+                  <div className="p-3 rounded-xl bg-indigo-500/10 border border-indigo-500/30 text-indigo-200 text-xs flex flex-wrap items-center justify-between gap-2">
+                    <span><strong>Personal Practice Space:</strong> Unlimited custom study — fully separate from classroom scores &amp; streaks.</span>
+                    <button
+                      onClick={() => setScreen("classroom")}
+                      className="px-2.5 py-1 rounded-lg bg-emerald-600/80 hover:bg-emerald-500 text-white font-semibold"
+                    >
+                      Go to Classroom →
+                    </button>
+                  </div>
+
                   <div className="space-y-2">
                     <span className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
-                      Step 1 of 4 · Studio Setup
+                      Personal Setup · Step 1
                     </span>
                     <h1 className="text-2xl font-bold text-white">
-                      Align Your Studio Progress with Building Codes
+                      Align Your Personal Studio with Building Codes
                     </h1>
                     <p className="text-sm text-slate-400">
-                      Upload your studio brief PDF to extract your building typology and schedule, or skip straight to manual setup.
+                      Upload a studio brief PDF for your own unlimited practice, or skip straight to manual setup.
                     </p>
                   </div>
 
@@ -1258,15 +1562,15 @@
                 </div>
               )}
 
-              {/* SCREEN 2: PROJECT PROFILE SETUP */}
+              {/* SCREEN 2: PERSONAL PROJECT PROFILE SETUP */}
               {screen === "confirm" && (
                 <div className="space-y-6">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
                       <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
-                        Step 2 of 4 · Project Profile
+                        Personal Practice · Project Profile
                       </span>
-                      <h1 className="text-2xl font-bold text-white mt-1">Confirm Your Studio Parameters</h1>
+                      <h1 className="text-2xl font-bold text-white mt-1">Confirm Personal Studio Parameters</h1>
                     </div>
                     <span className="text-xs px-2.5 py-1 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
                       {profile.file_name}
@@ -1285,7 +1589,7 @@
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-6 shadow-xl">
                     <div>
                       <label className="block text-xs font-semibold uppercase tracking-wider text-slate-400 mb-2">
-                        Project Title
+                        Personal Project Title
                       </label>
                       <input
                         type="text"
@@ -1466,22 +1770,22 @@
                       disabled={isSaving}
                       className="px-6 py-3 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-semibold text-sm shadow-lg disabled:opacity-60"
                     >
-                      {isSaving ? "Assembling Daily Quest..." : "Confirm & Start Daily Quest →"}
+                      {isSaving ? "Assembling Personal Quest..." : "Start Personal Practice Quest →"}
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* SCREEN 3: DAILY QUEST */}
+              {/* SCREEN 3: PERSONAL DAILY QUEST */}
               {screen === "quest" && (
                 !currentQuestion ? (
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-4">
-                    <p className="text-sm text-slate-300">No active quest loaded yet. Confirm your project profile to start today’s questions.</p>
+                    <p className="text-sm text-slate-300">No active personal quest loaded yet. Confirm your personal profile to start practicing.</p>
                     <button
                       onClick={() => setScreen("confirm")}
                       className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
                     >
-                      Go to Project Profile →
+                      Go to Personal Profile →
                     </button>
                   </div>
                 ) : (
@@ -1490,13 +1794,13 @@
                       <div className="flex-1">
                         <div className="flex items-center justify-between text-xs mb-1.5">
                           <span className="font-semibold text-slate-300">
+                            <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-[10px] mr-1.5">PERSONAL</span>
                             <button
                               type="button"
                               onClick={() => setScreen("confirm")}
-                              title="Click to adjust studio week"
                               className="text-indigo-300 hover:text-indigo-200 underline decoration-dotted underline-offset-2"
                             >
-                              Week {displayWeek}/{profile.total_weeks} · Day {dayInWeek}
+                              Week {displayWeek}/{profile.total_weeks}
                             </button>
                             {" · "}Question {qIndex + 1} of {questQuestions.length}
                           </span>
@@ -1511,11 +1815,11 @@
                       <div className="flex items-center gap-3 pl-3 border-l border-slate-800">
                         <div className="text-center">
                           <div className="text-xs font-bold text-amber-400">🔥 {streakCount}d</div>
-                          <div className="text-[10px] text-slate-500">Streak</div>
+                          <div className="text-[10px] text-slate-500">Personal</div>
                         </div>
                         <div className="text-center relative">
                           <div className="text-xs font-bold text-emerald-400">⚡ {xp} XP</div>
-                          <div className="text-[10px] text-slate-500">Mastery</div>
+                          <div className="text-[10px] text-slate-500">Personal</div>
                           {xpPop && (
                             <span className="absolute -top-4 right-0 text-xs font-bold text-emerald-300 animate-bounce">
                               +20 XP!
@@ -1532,8 +1836,7 @@
                         </h2>
                         <button
                           type="button"
-                          onClick={() => toggleSavedQuestion(currentQuestion)}
-                          title="Save question to Cloud Saved Bank"
+                          onClick={() => toggleSavedQuestion(currentQuestion, null)}
                           className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border shrink-0 transition ${
                             isCurrentImportant
                               ? "bg-amber-500/20 border-amber-500/50 text-amber-200"
@@ -1592,14 +1895,14 @@
                       >
                         <div className="flex items-center justify-between">
                           <span className={`text-xs font-bold uppercase tracking-wider ${latestLog.is_correct ? "text-emerald-400" : "text-rose-400"}`}>
-                            {latestLog.is_correct ? "✓ Correct (+20 XP)" : "✕ Review Design Note"}
+                            {latestLog.is_correct ? "✓ Correct (+20 Personal XP)" : "✕ Review Design Note"}
                           </span>
                         </div>
                         <p className="text-sm text-slate-100 leading-relaxed font-medium">{latestLog.tip}</p>
                         <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-slate-800/80">
                           <button
                             type="button"
-                            onClick={() => toggleSavedQuestion(currentQuestion)}
+                            onClick={() => toggleSavedQuestion(currentQuestion, null)}
                             className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition ${
                               isCurrentImportant
                                 ? "bg-amber-500/20 border-amber-500/50 text-amber-200"
@@ -1612,7 +1915,7 @@
                             onClick={handleNextQuestion}
                             className="px-5 py-2 rounded-xl bg-white text-slate-950 hover:bg-slate-200 font-semibold text-xs"
                           >
-                            {qIndex < questQuestions.length - 1 ? "Next Question →" : "Finish & Sync to Cloud →"}
+                            {qIndex < questQuestions.length - 1 ? "Next Question →" : "Finish & Save Personal Set →"}
                           </button>
                         </div>
                       </div>
@@ -1621,19 +1924,19 @@
                 )
               )}
 
-              {/* SCREEN 4: SUMMARY CHECKLIST */}
+              {/* SCREEN 4: PERSONAL SUMMARY CHECKLIST */}
               {screen === "summary" && (
                 <div className="space-y-6">
                   <div className="bg-gradient-to-br from-indigo-900/50 to-slate-900 border border-indigo-500/30 rounded-2xl p-6 flex flex-wrap items-center justify-between gap-4">
                     <div>
                       <span className="text-xs font-semibold uppercase tracking-wider text-indigo-300">
-                        Daily Quest Synced · {profile.typology_primary} · {profile.structural_material} · Week {displayWeek}/{profile.total_weeks} · Day {dayInWeek}/7
+                        Personal Practice Synced · {profile.typology_primary} · {profile.structural_material} · Week {displayWeek}/{profile.total_weeks}
                       </span>
-                      <h1 className="text-2xl font-bold text-white mt-1">Today’s Studio Drawing Checklist</h1>
+                      <h1 className="text-2xl font-bold text-white mt-1">Personal Drawing Checklist</h1>
                       <p className="text-xs text-slate-300 mt-1">
                         {streakIncrementedToday
-                          ? `🔥 +1 Day Streak verified by cloud server! Total: ${streakCount} day${streakCount === 1 ? "" : "s"}.`
-                          : `✓ Streak secured today (${streakCount} day${streakCount === 1 ? "" : "s"}). Extra sets still earn XP & rank you up.`}
+                          ? `🔥 +1 Personal Streak Day! (${streakCount}d total). Note: Personal practice is isolated from classroom leaderboards.`
+                          : `✓ Personal practice saved (${streakCount}d Personal Streak). Keep practicing as many sets as you want!`}
                       </p>
                     </div>
                     <div className="flex gap-3">
@@ -1645,7 +1948,7 @@
                       </div>
                       <div className="bg-slate-950/80 border border-slate-800 px-3.5 py-2 rounded-xl text-center">
                         <div className="text-lg font-bold text-amber-400">🔥 {streakCount}</div>
-                        <div className="text-[10px] text-slate-400 uppercase">Streak</div>
+                        <div className="text-[10px] text-slate-400 uppercase">Personal</div>
                       </div>
                     </div>
                   </div>
@@ -1681,56 +1984,47 @@
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
                     <button
                       onClick={() => setScreen("classroom")}
-                      className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-amber-300 text-xs font-semibold"
+                      className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-semibold"
                     >
-                      🏆 Check Classroom Leaderboard
+                      🏫 Go to Assigned Classroom →
                     </button>
                     <button
                       onClick={confirmAndStartQuest}
                       className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow"
                     >
-                      Start Another 5-Question Set →
+                      Practice Another Personal Set →
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* SCREEN 5: CLOUD SAVED QUESTIONS */}
+              {/* SCREEN 5: PERSONAL SAVED QUESTIONS */}
               {screen === "saved" && (
                 <div className="space-y-6">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <span className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-                        Cloud Personal Review Bank
+                        Personal Review Bank (Isolated from Classroom)
                       </span>
                       <h1 className="text-2xl font-bold text-white mt-1">
-                        ★ Saved Questions ({savedQuestions.length})
+                        ★ Personal Saved Questions ({savedQuestions.length})
                       </h1>
-                      <p className="text-xs text-slate-400 mt-1">
-                        Synced to your cloud account — accessible from any device.
-                      </p>
                     </div>
                     <button
                       onClick={() => navigateFromDrawer("quest")}
                       className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow"
                     >
-                      Back to Quest →
+                      Back to Personal Quest →
                     </button>
                   </div>
 
                   {savedQuestions.length === 0 ? (
                     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-3">
                       <div className="text-2xl">☆</div>
-                      <h2 className="text-base font-semibold text-white">No saved questions yet</h2>
+                      <h2 className="text-base font-semibold text-white">No personal saved questions yet</h2>
                       <p className="text-xs text-slate-400 max-w-md mx-auto">
-                        While answering a daily quest, click “☆ Mark as Important” on any question to store it in your cloud account.
+                        Bookmark questions during your Personal Quest to keep your own private study list.
                       </p>
-                      <button
-                        onClick={() => navigateFromDrawer("quest")}
-                        className="mt-2 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
-                      >
-                        Go to Daily Quest
-                      </button>
                     </div>
                   ) : (
                     <div className="space-y-4">
@@ -1743,14 +2037,14 @@
                             <div className="flex items-start justify-between gap-3">
                               <div className="space-y-1 flex-1">
                                 <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold">
-                                  ★ Important · {item.id}
+                                  ★ Personal · {item.id}
                                 </span>
                                 <h3 className="text-sm sm:text-base font-semibold text-white leading-relaxed pt-1">
                                   {item.stem}
                                 </h3>
                               </div>
                               <button
-                                onClick={() => removeSavedQuestion(item.id)}
+                                onClick={() => removeSavedQuestion(item.id, null)}
                                 className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-rose-950/60 border border-slate-800 hover:border-rose-500/40 text-slate-400 hover:text-rose-200 text-xs shrink-0 transition"
                               >
                                 Remove
@@ -1802,33 +2096,33 @@
                 </div>
               )}
 
-              {/* SCREEN 6: STUDENT CLASSROOM COMMUNITY & LEADERBOARD */}
+              {/* SCREEN 6: ISOLATED STUDENT CLASSROOM SPACE */}
               {screen === "classroom" && (
                 <div className="space-y-6">
                   <div>
-                    <span className="text-xs font-semibold uppercase tracking-wider text-indigo-400">
-                      Studio Classroom Community
+                    <span className="text-xs font-semibold uppercase tracking-wider text-emerald-400">
+                      Isolated Classroom Space · Daily 5-Question Cohort Set
                     </span>
                     <h1 className="text-2xl font-bold text-white mt-1">
-                      🏆 Classrooms, Streaks &amp; Leaderboard
+                      🏫 Studio Classrooms &amp; Cohort Quest
                     </h1>
                     <p className="text-xs text-slate-400 mt-1">
-                      Join your studio class with a 6-character invite code (try <code className="text-amber-300 font-mono">ARCH26</code>) to compare daily streaks and XP.
+                      Everyone in the same class answers the exact same daily 5 questions once per day (code <code className="text-amber-300 font-mono">ARCH26</code> for demo).
                     </p>
                   </div>
 
-                  {/* Join Classroom Box */}
-                  <form onSubmit={handleJoinClassroom} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center gap-3">
+                  {/* Join Classroom Bar */}
+                  <form onSubmit={handleJoinClassroom} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 flex flex-wrap items-center gap-3">
                     <input
                       value={joinCodeInput}
                       onChange={(e) => setJoinCodeInput(e.target.value.toUpperCase())}
                       placeholder="Enter 6-char Join Code (e.g. ARCH26)"
                       maxLength={12}
-                      className="flex-1 min-w-[200px] bg-slate-950 border border-slate-700 focus:border-indigo-500 rounded-xl px-4 py-2.5 text-sm font-mono uppercase tracking-wider text-white outline-none"
+                      className="flex-1 min-w-[200px] bg-slate-950 border border-slate-700 focus:border-emerald-500 rounded-xl px-4 py-2 text-sm font-mono uppercase tracking-wider text-white outline-none"
                     />
                     <button
                       type="submit"
-                      className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow"
+                      className="px-5 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow"
                     >
                       Join Classroom →
                     </button>
@@ -1850,11 +2144,11 @@
                       <div className="text-2xl">🏫</div>
                       <h2 className="text-base font-semibold text-white">Not enrolled in a classroom yet</h2>
                       <p className="text-xs text-slate-400">
-                        Ask your studio critic for an invite code, or enter <code className="text-amber-300 font-mono">ARCH26</code> above to explore the demo cohort.
+                        Ask your studio instructor for an invite code, or enter <code className="text-amber-300 font-mono">ARCH26</code> above.
                       </p>
                     </div>
                   ) : (
-                    <div className="space-y-4">
+                    <div className="space-y-5">
                       {/* Class Switcher Pills */}
                       <div className="flex flex-wrap items-center gap-2">
                         {classrooms.map((cls) => (
@@ -1863,7 +2157,7 @@
                             onClick={() => setSelectedClassroomId(cls.id)}
                             className={`px-3.5 py-2 rounded-xl border text-xs font-semibold transition flex items-center gap-2 ${
                               selectedClassroomId === cls.id
-                                ? "bg-indigo-600/25 border-indigo-500 text-white"
+                                ? "bg-emerald-600/20 border-emerald-500 text-white"
                                 : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
                             }`}
                           >
@@ -1875,21 +2169,237 @@
                         ))}
                       </div>
 
-                      {leaderboardData && (
-                        <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
-                          <div className="p-5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-3">
+                      {/* Assigned Project & Isolated Classroom Stats Banner */}
+                      {classroomQuestData && (
+                        <div className="bg-slate-900 border border-emerald-500/30 rounded-2xl p-5 space-y-4">
+                          <div className="flex flex-wrap items-start justify-between gap-3">
                             <div>
-                              <h2 className="text-base font-bold text-white">{leaderboardData.classroom.name}</h2>
-                              <p className="text-xs text-slate-400">
-                                Instructor: {leaderboardData.classroom.teacher_name} · {leaderboardData.classroom.member_count} Members
-                              </p>
+                              <div className="text-[11px] font-bold uppercase tracking-wider text-emerald-400">
+                                Instructor-Assigned Studio Project · Set #{classroomQuestData.set_number} ({classroomQuestData.quest_date})
+                              </div>
+                              <h2 className="text-lg font-bold text-white mt-0.5">
+                                {classroomQuestData.project.title}
+                              </h2>
+                              <div className="text-xs text-slate-400 mt-0.5">
+                                Typology <strong translate="no" className="text-slate-200">{classroomQuestData.project.typology_primary}</strong>
+                                {" · "}Material <strong translate="no" className="text-slate-200">{classroomQuestData.project.structural_material}</strong>
+                                {" · "}Week {classroomQuestData.week}/{classroomQuestData.project.total_weeks} ({classroomQuestData.phase})
+                              </div>
                             </div>
-                            <button
-                              onClick={() => handleLeaveClassroom(leaderboardData.classroom.id)}
-                              className="px-3 py-1.5 rounded-lg bg-slate-950 hover:bg-rose-950/60 border border-slate-800 text-slate-400 hover:text-rose-200 text-xs transition"
-                            >
-                              Leave Class
-                            </button>
+
+                            <div className="flex items-center gap-2.5 text-xs">
+                              <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-center">
+                                <div className="font-bold text-amber-400">🔥 {classroomQuestData.classroom_streak}d</div>
+                                <div className="text-[10px] text-slate-500">Class Streak</div>
+                              </div>
+                              <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 text-center">
+                                <div className="font-bold text-emerald-400">⚡ {classroomQuestData.classroom_xp} XP</div>
+                                <div className="text-[10px] text-slate-500">Class XP</div>
+                              </div>
+                              <button
+                                onClick={() => handleLeaveClassroom(classroomQuestData.classroom.id)}
+                                className="px-2.5 py-2 rounded-xl bg-slate-950 hover:bg-rose-950/60 border border-slate-800 text-slate-400 hover:text-rose-200 transition"
+                              >
+                                Leave
+                              </button>
+                            </div>
+                          </div>
+
+                          {/* Classroom Sub-Tabs */}
+                          <div className="flex gap-1.5 border-t border-slate-800 pt-3 text-xs">
+                            {[
+                              { id: "quest", label: classroomQuestData.already_submitted ? "✓ Today's 5-Q (Completed)" : "⚡ Today's 5-Q Quest" },
+                              { id: "leaderboard", label: "🏆 Class Leaderboard" },
+                              { id: "saved", label: `★ Class Saved (${classroomSavedQuestions.length})` }
+                            ].map((st) => (
+                              <button
+                                key={st.id}
+                                onClick={() => setClassroomSubTab(st.id)}
+                                className={`px-3 py-1.5 rounded-lg font-semibold transition ${
+                                  classroomSubTab === st.id
+                                    ? "bg-emerald-600 text-white shadow"
+                                    : "bg-slate-950 text-slate-400 hover:text-white border border-slate-800"
+                                }`}
+                              >
+                                {st.label}
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+
+                      {/* SUB-TAB 1: SHARED DAILY 5-Q COHORT QUEST */}
+                      {classroomSubTab === "quest" && classroomQuestData && (
+                        classroomQuestData.already_submitted && classroomQuestData.my_submission ? (
+                          <div className="space-y-4">
+                            <div className="bg-emerald-950/35 border border-emerald-500/40 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
+                              <div>
+                                <div className="text-xs font-bold uppercase tracking-wider text-emerald-400">
+                                  ✓ Done for Today (Set #{classroomQuestData.set_number})
+                                </div>
+                                <h3 className="text-lg font-bold text-white mt-0.5">
+                                  Score: {classroomQuestData.my_submission.score} / {classroomQuestData.my_submission.total_questions} · +{classroomQuestData.my_submission.xp_earned} Class XP
+                                </h3>
+                                <p className="text-xs text-slate-300 mt-1">
+                                  Classroom quests are locked to 1 uniform 5-question set per day so teacher analytics stay clean and fair.
+                                </p>
+                              </div>
+                              <button
+                                onClick={() => setScreen("confirm")}
+                                className="px-4 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow"
+                              >
+                                Need More Practice? Open Personal Space →
+                              </button>
+                            </div>
+
+                            {/* Review Submitted 5 Questions */}
+                            <div className="space-y-3">
+                              {classroomQuestData.questions.map((q, idx) => {
+                                const det = classroomQuestData.my_submission.details.find((d) => d.question_id === q.id);
+                                const opts = getOptionList(q);
+                                const saved = isClassroomQuestionSaved(q.id);
+                                return (
+                                  <div key={q.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-4 space-y-2.5 text-xs">
+                                    <div className="flex items-start justify-between gap-3">
+                                      <div className="flex items-center gap-2">
+                                        <span className="font-mono font-bold px-2 py-0.5 rounded bg-slate-800 text-slate-200">Q{idx + 1} · {q.id}</span>
+                                        <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">{q.subject}</span>
+                                        {det && (
+                                          <span className={`px-2 py-0.5 rounded font-bold ${det.is_correct ? "bg-emerald-500/20 text-emerald-300" : "bg-rose-500/20 text-rose-300"}`}>
+                                            {det.is_correct ? `✓ Chose ${det.selected_letter}` : `✕ Chose ${det.selected_letter} (Key: ${det.correct_letter})`}
+                                          </span>
+                                        )}
+                                      </div>
+                                      <button
+                                        onClick={() => toggleSavedQuestion(q, classroomQuestData.classroom.id)}
+                                        className={`px-2 py-1 rounded-lg border font-medium ${
+                                          saved ? "bg-amber-500/20 border-amber-500/40 text-amber-200" : "bg-slate-950 border-slate-700 text-slate-400"
+                                        }`}
+                                      >
+                                        {saved ? "★ Class Saved" : "☆ Save to Class"}
+                                      </button>
+                                    </div>
+                                    <p className="text-sm text-white leading-relaxed">{q.stem}</p>
+                                    {det && opts[det.correct_index] && (
+                                      <div className="text-emerald-300 font-medium">
+                                        Answer {det.correct_letter}: {opts[det.correct_index]}
+                                      </div>
+                                    )}
+                                    {q.design_tip && <div className="text-slate-300">💡 {q.design_tip}</div>}
+                                  </div>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        ) : currentClsQuestion ? (
+                          <div className="space-y-4">
+                            <div className="flex items-center justify-between bg-slate-900 border border-slate-800 p-3.5 rounded-2xl text-xs">
+                              <span className="font-semibold text-emerald-300">
+                                CLASSROOM SET #{classroomQuestData.set_number} · Question {clsQIndex + 1} of {clsQuestions.length}
+                              </span>
+                              <div className="w-40 h-2 bg-slate-800 rounded-full overflow-hidden">
+                                <div
+                                  className="h-full bg-emerald-500 transition-all duration-300"
+                                  style={{ width: `${((clsQIndex + (clsHasChecked ? 1 : 0)) / clsQuestions.length) * 100}%` }}
+                                />
+                              </div>
+                            </div>
+
+                            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-5 shadow-xl">
+                              <div className="flex items-start justify-between gap-3">
+                                <h3 className="text-base sm:text-lg font-semibold text-white leading-relaxed flex-1">
+                                  {currentClsQuestion.stem}
+                                </h3>
+                                <button
+                                  type="button"
+                                  onClick={() => toggleSavedQuestion(currentClsQuestion, classroomQuestData.classroom.id)}
+                                  className={`px-2.5 py-1.5 rounded-lg text-xs font-medium border shrink-0 transition ${
+                                    isClassroomQuestionSaved(currentClsQuestion.id)
+                                      ? "bg-amber-500/20 border-amber-500/50 text-amber-200"
+                                      : "bg-slate-950/70 border-slate-700 text-slate-400 hover:text-amber-200"
+                                  }`}
+                                >
+                                  {isClassroomQuestionSaved(currentClsQuestion.id) ? "★ Class Saved" : "☆ Save to Class"}
+                                </button>
+                              </div>
+
+                              <div className="space-y-2.5">
+                                {currentClsOptions.map((opt, idx) => {
+                                  const isSelected = clsSelectedOpt === idx;
+                                  const isCorrect = idx === currentClsQuestion.correct_index;
+                                  let btnStyle = "bg-slate-950/70 border-slate-800 text-slate-200 hover:border-slate-600";
+                                  if (!clsHasChecked && isSelected) btnStyle = "bg-emerald-600/20 border-emerald-500 text-white";
+                                  else if (clsHasChecked && isCorrect) btnStyle = "bg-emerald-950/70 border-emerald-500 text-emerald-200";
+                                  else if (clsHasChecked && isSelected && !isCorrect) btnStyle = "bg-rose-950/70 border-rose-500 text-rose-200";
+
+                                  return (
+                                    <button
+                                      key={idx}
+                                      disabled={clsHasChecked}
+                                      onClick={() => setClsSelectedOpt(idx)}
+                                      className={`w-full p-3.5 rounded-xl border text-left text-sm transition flex items-start gap-3 ${btnStyle}`}
+                                    >
+                                      <span translate="no" className="w-6 h-6 rounded-md bg-slate-800/90 flex items-center justify-center text-xs font-bold shrink-0 mt-0.5">
+                                        {String.fromCharCode(65 + idx)}
+                                      </span>
+                                      <span className="leading-relaxed">{opt}</span>
+                                    </button>
+                                  );
+                                })}
+                              </div>
+
+                              {!clsHasChecked && (
+                                <button
+                                  disabled={clsSelectedOpt === null}
+                                  onClick={handleCheckClsAnswer}
+                                  className={`w-full py-3 rounded-xl font-semibold text-sm transition ${
+                                    clsSelectedOpt !== null
+                                      ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-lg"
+                                      : "bg-slate-800 text-slate-500 cursor-not-allowed"
+                                  }`}
+                                >
+                                  Check Answer
+                                </button>
+                              )}
+                            </div>
+
+                            {clsHasChecked && latestClsLog && (
+                              <div
+                                className={`rounded-2xl p-5 border space-y-3 ${
+                                  latestClsLog.is_correct ? "bg-emerald-950/40 border-emerald-500/40" : "bg-rose-950/40 border-rose-500/40"
+                                }`}
+                              >
+                                <span className={`text-xs font-bold uppercase tracking-wider ${latestClsLog.is_correct ? "text-emerald-400" : "text-rose-400"}`}>
+                                  {latestClsLog.is_correct ? "✓ Correct (+20 Class XP)" : "✕ Review Design Note"}
+                                </span>
+                                <p className="text-sm text-slate-100 leading-relaxed font-medium">{latestClsLog.tip}</p>
+                                <div className="pt-2 flex justify-end border-t border-slate-800/80">
+                                  <button
+                                    disabled={isSubmittingCls}
+                                    onClick={handleNextClsQuestion}
+                                    className="px-5 py-2 rounded-xl bg-white text-slate-950 hover:bg-slate-200 font-semibold text-xs"
+                                  >
+                                    {clsQIndex < clsQuestions.length - 1
+                                      ? "Next Question →"
+                                      : isSubmittingCls
+                                      ? "Submitting..."
+                                      : "Submit Today's Class Set →"}
+                                  </button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        ) : null
+                      )}
+
+                      {/* SUB-TAB 2: CLASSROOM LEADERBOARD */}
+                      {classroomSubTab === "leaderboard" && leaderboardData && (
+                        <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
+                          <div className="p-5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
+                            <div>
+                              <h3 className="text-base font-bold text-white">{leaderboardData.classroom.name} — Classroom Leaderboard</h3>
+                              <p className="text-xs text-slate-400">Counts ONLY classroom daily sets (personal practice does not affect this board)</p>
+                            </div>
                           </div>
 
                           <div className="divide-y divide-slate-800">
@@ -1899,7 +2409,7 @@
                                 <div
                                   key={row.user_id}
                                   className={`px-5 py-3.5 flex flex-wrap items-center justify-between gap-3 ${
-                                    row.is_me ? "bg-indigo-950/40" : "hover:bg-slate-800/30"
+                                    row.is_me ? "bg-emerald-950/35" : "hover:bg-slate-800/30"
                                   }`}
                                 >
                                   <div className="flex items-center gap-3.5">
@@ -1908,13 +2418,13 @@
                                       <div className="flex items-center gap-2">
                                         <span className="font-semibold text-sm text-white">{row.display_name}</span>
                                         {row.is_me && (
-                                          <span className="px-2 py-0.5 rounded-full bg-indigo-500/20 border border-indigo-500/40 text-indigo-200 text-[10px] font-bold">
+                                          <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-200 text-[10px] font-bold">
                                             YOU
                                           </span>
                                         )}
                                       </div>
                                       <div className="text-[11px] text-slate-400">
-                                        {row.typology_primary} · {row.structural_material} · Accuracy {row.accuracy}%
+                                        {row.submissions_count} class sets · Accuracy {row.accuracy}%
                                       </div>
                                     </div>
                                   </div>
@@ -1924,17 +2434,82 @@
                                       <div className="font-bold text-amber-400">
                                         🔥 {row.streak_count}d {row.completed_today && <span className="text-emerald-400 text-[10px]">✓ Today</span>}
                                       </div>
-                                      <div className="text-[10px] text-slate-500">Streak</div>
+                                      <div className="text-[10px] text-slate-500">Class Streak</div>
                                     </div>
-                                    <div className="text-right min-w-[64px]">
-                                      <div className="font-bold text-emerald-400">⚡ {row.xp}</div>
-                                      <div className="text-[10px] text-slate-500">XP</div>
+                                    <div className="text-right min-w-[68px]">
+                                      <div className="font-bold text-emerald-400">⚡ {row.xp} XP</div>
+                                      <div className="text-[10px] text-slate-500">Class XP</div>
                                     </div>
                                   </div>
                                 </div>
                               );
                             })}
                           </div>
+                        </div>
+                      )}
+
+                      {/* SUB-TAB 3: CLASSROOM SAVED QUESTIONS */}
+                      {classroomSubTab === "saved" && (
+                        <div className="space-y-4">
+                          {classroomSavedQuestions.length === 0 ? (
+                            <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center text-xs text-slate-400">
+                              No classroom questions saved yet. Bookmark tricky questions inside Today’s 5-Q Quest!
+                            </div>
+                          ) : (
+                            classroomSavedQuestions.map((item) => {
+                              const revealed = !!revealedClsSavedIds[item.id];
+                              const opts = getOptionList(item);
+                              const tipText = item.design_tip || item.tip || "";
+                              return (
+                                <div key={item.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3 shadow">
+                                  <div className="flex items-start justify-between gap-3">
+                                    <div className="space-y-1 flex-1">
+                                      <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/30 font-semibold">
+                                        🏫 Class Saved · {item.id}
+                                      </span>
+                                      <h3 className="text-sm font-semibold text-white leading-relaxed pt-1">{item.stem}</h3>
+                                    </div>
+                                    <button
+                                      onClick={() => removeSavedQuestion(item.id, selectedClassroomId)}
+                                      className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-rose-950/60 border border-slate-800 text-slate-400 hover:text-rose-200 text-xs"
+                                    >
+                                      Remove
+                                    </button>
+                                  </div>
+                                  <div className="space-y-1.5">
+                                    {opts.map((opt, idx) => (
+                                      <div
+                                        key={idx}
+                                        className={`p-2 rounded-xl border text-xs flex items-start gap-2 ${
+                                          revealed && idx === item.correct_index
+                                            ? "bg-emerald-950/60 border-emerald-500 text-emerald-200"
+                                            : "bg-slate-950/60 border-slate-800 text-slate-300"
+                                        }`}
+                                      >
+                                        <span translate="no" className="w-5 h-5 rounded bg-slate-800 flex items-center justify-center text-[11px] font-bold shrink-0">
+                                          {String.fromCharCode(65 + idx)}
+                                        </span>
+                                        <span>{opt}</span>
+                                      </div>
+                                    ))}
+                                  </div>
+                                  {revealed && tipText && (
+                                    <div className="p-2.5 rounded-xl bg-slate-950 border border-slate-800 text-xs text-slate-200">
+                                      💡 {tipText}
+                                    </div>
+                                  )}
+                                  <div className="flex justify-end">
+                                    <button
+                                      onClick={() => setRevealedClsSavedIds((p) => ({ ...p, [item.id]: !p[item.id] }))}
+                                      className="px-3 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs"
+                                    >
+                                      {revealed ? "Hide Answer" : "Show Answer"}
+                                    </button>
+                                  </div>
+                                </div>
+                              );
+                            })
+                          )}
                         </div>
                       )}
                     </div>
@@ -1945,7 +2520,7 @@
           )}
 
           {/* ===================================================================== */}
-          {/* VIEW B: INSTRUCTOR / TEACHER WORKSPACE (REAL CLOUD ANALYTICS)         */}
+          {/* VIEW B: INSTRUCTOR / TEACHER WORKSPACE                                */}
           {/* ===================================================================== */}
           {isTeacher && (
             <main className="max-w-5xl w-full mx-auto px-4 py-8 flex-1 space-y-6">
@@ -1981,12 +2556,23 @@
                   )}
                 </div>
 
-                <button
-                  onClick={() => setTeacherTab("manage")}
-                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shadow"
-                >
-                  + Create New Classroom
-                </button>
+                <div className="flex items-center gap-2">
+                  {selectedClassroomId && (
+                    <button
+                      disabled={isPublishingSet}
+                      onClick={handlePublishNewSet}
+                      className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow disabled:opacity-60"
+                    >
+                      {isPublishingSet ? "Publishing..." : "🔄 Publish New 5-Q Set"}
+                    </button>
+                  )}
+                  <button
+                    onClick={() => setTeacherTab("manage")}
+                    className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold shadow"
+                  >
+                    + Create / Edit Class
+                  </button>
+                </div>
               </div>
 
               {classroomError && (
@@ -2000,12 +2586,12 @@
                 </div>
               )}
 
-              {/* TEACHER TAB 1: REAL MISTAKE ANALYTICS */}
+              {/* TEACHER TAB 1: CLEANED MISTAKE ANALYTICS */}
               {teacherTab === "analytics" && (
                 !analyticsData ? (
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-3">
                     <div className="text-2xl">📊</div>
-                    <h2 className="text-base font-semibold text-white">Create a classroom to view live mistake analytics</h2>
+                    <h2 className="text-base font-semibold text-white">Create a classroom to view live analytics</h2>
                     <button
                       onClick={() => setTeacherTab("manage")}
                       className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-xs font-semibold"
@@ -2015,44 +2601,69 @@
                   </div>
                 ) : (
                   <div className="space-y-6">
-                    {/* KPI Summary Cards */}
+                    {/* 4 Actionable KPI Cards */}
                     <div className="grid grid-cols-2 sm:grid-cols-4 gap-4">
                       <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
                         <div className="text-xs text-slate-400">Enrolled Students</div>
                         <div className="text-2xl font-bold text-white mt-1">{analyticsData.summary.student_count}</div>
-                        <div className="text-[11px] text-emerald-400 mt-1">
-                          {analyticsData.summary.active_today_count} active today
-                        </div>
-                      </div>
-                      <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
-                        <div className="text-xs text-slate-400">Cohort Accuracy</div>
-                        <div className="text-2xl font-bold text-amber-400 mt-1">{analyticsData.summary.cohort_accuracy}%</div>
                         <div className="text-[11px] text-slate-400 mt-1">
-                          Across {analyticsData.summary.total_attempts} logged answers
+                          {analyticsData.classroom.project?.typology_primary} · {analyticsData.classroom.project?.structural_material} (W{analyticsData.classroom.project?.effective_week})
                         </div>
                       </div>
+
                       <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
-                        <div className="text-xs text-slate-400">Weakest Exam Subject</div>
-                        <div className="text-lg font-bold text-rose-400 mt-1">
-                          {analyticsData.summary.top_weak_subject || "No errors yet"}
+                        <div className="text-xs text-slate-400">Today’s Completion</div>
+                        <div className="text-2xl font-bold text-emerald-400 mt-1">
+                          {analyticsData.summary.completed_today_count} / {analyticsData.summary.student_count}
                         </div>
-                        <div className="text-[11px] text-slate-400 mt-1">Priority desk-crit focus</div>
+                        <div className="text-[11px] text-emerald-300 mt-1">
+                          {analyticsData.summary.completion_rate}% finished Set #{analyticsData.today_quest.set_number}
+                        </div>
                       </div>
+
                       <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
-                        <div className="text-xs text-slate-400">Curated Live Bank</div>
-                        <div className="text-2xl font-bold text-indigo-400 mt-1">650 Items</div>
-                        <div className="text-[11px] text-slate-400 mt-1">Official MOEX Keys Verified</div>
+                        <div className="text-xs text-slate-400">Need Attention</div>
+                        <div className={`text-2xl font-bold mt-1 ${analyticsData.summary.at_risk_count > 0 ? "text-rose-400" : "text-emerald-400"}`}>
+                          {analyticsData.summary.at_risk_count}
+                        </div>
+                        <div className="text-[11px] text-slate-400 mt-1">
+                          0-day streak &amp; pending today
+                        </div>
+                      </div>
+
+                      <div className="bg-slate-900 border border-slate-800 p-4 rounded-2xl">
+                        <div className="text-xs text-slate-400">Top Bookmarked</div>
+                        {analyticsData.summary.top_bookmarked ? (
+                          <>
+                            <div className="text-lg font-bold text-amber-300 mt-1 font-mono truncate">
+                              ★ {analyticsData.summary.top_bookmarked.question_id}
+                            </div>
+                            <div className="text-[11px] text-slate-400 mt-1 truncate">
+                              {analyticsData.summary.top_bookmarked.count} students flagged · {analyticsData.summary.top_bookmarked.subject}
+                            </div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-lg font-bold text-slate-500 mt-1">None yet</div>
+                            <div className="text-[11px] text-slate-500 mt-1">Class ★ bookmarks appear here</div>
+                          </>
+                        )}
                       </div>
                     </div>
 
-                    {/* Subject & Phase Mistake Breakdown */}
-                    <div className="grid sm:grid-cols-2 gap-4">
-                      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                    {/* Error Rate by Subject (Full-Width Clean Card) */}
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
                         <h3 className="text-sm font-bold text-white">Error Rate by Subject</h3>
-                        {analyticsData.subject_breakdown.length === 0 ? (
-                          <p className="text-xs text-slate-400">No student submissions recorded yet.</p>
-                        ) : (
-                          analyticsData.subject_breakdown.map((s) => (
+                        <span className="text-[11px] text-slate-400">
+                          Aggregated strictly from classroom submissions
+                        </span>
+                      </div>
+                      {analyticsData.subject_breakdown.length === 0 ? (
+                        <p className="text-xs text-slate-400">No classroom submissions recorded yet.</p>
+                      ) : (
+                        <div className="grid sm:grid-cols-2 gap-x-8 gap-y-3">
+                          {analyticsData.subject_breakdown.map((s) => (
                             <div key={s.subject} className="space-y-1 text-xs">
                               <div className="flex justify-between">
                                 <span className="text-slate-200 font-medium">{s.subject}</span>
@@ -2062,36 +2673,76 @@
                                 <div className="h-full bg-rose-500 rounded-full" style={{ width: `${s.error_rate}%` }} />
                               </div>
                             </div>
-                          ))
-                        )}
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Today's Shared 5-Q Set Live Breakdown (A/B/C/D Distribution) */}
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <div className="text-xs font-bold uppercase tracking-wider text-indigo-300">
+                            Today’s Uniform 5-Question Cohort Set · Set #{analyticsData.today_quest.set_number} · Week {analyticsData.today_quest.week} ({analyticsData.today_quest.phase})
+                          </div>
+                          <h2 className="text-base font-bold text-white mt-0.5">
+                            Live Answer Choice Breakdown ({analyticsData.today_quest.submissions_count} submitted)
+                          </h2>
+                        </div>
+                        <button
+                          onClick={() => setTeacherTab("submissions")}
+                          className="px-3.5 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-xs font-semibold text-white"
+                        >
+                          Inspect Individual Student Answers →
+                        </button>
                       </div>
 
-                      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-3">
-                        <h3 className="text-sm font-bold text-white">Error Rate by Design Phase</h3>
-                        {analyticsData.phase_breakdown.length === 0 ? (
-                          <p className="text-xs text-slate-400">No phase mistake data recorded yet.</p>
-                        ) : (
-                          analyticsData.phase_breakdown.map((p) => (
-                            <div key={p.phase} className="space-y-1 text-xs">
-                              <div className="flex justify-between">
-                                <span className="font-mono text-indigo-300 font-semibold">{p.phase}</span>
-                                <span className="font-bold text-amber-400">{p.error_rate}% wrong ({p.wrong_count}/{p.attempts})</span>
+                      <div className="space-y-3">
+                        {analyticsData.today_quest.questions.map((q, idx) => (
+                          <div key={q.question_id} className="p-4 rounded-xl bg-slate-950 border border-slate-800 space-y-2.5">
+                            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                              <div className="flex items-center gap-2">
+                                <span className="font-mono font-bold px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300">Slot {idx + 1}</span>
+                                <span className="font-mono font-bold px-2 py-0.5 rounded bg-slate-800 text-white">{q.question_id}</span>
+                                <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">{q.subject}</span>
                               </div>
-                              <div className="h-2 bg-slate-950 rounded-full overflow-hidden border border-slate-800">
-                                <div className="h-full bg-amber-500 rounded-full" style={{ width: `${p.error_rate}%` }} />
-                              </div>
+                              <span className={`font-bold ${q.error_rate >= 50 ? "text-rose-400" : "text-emerald-400"}`}>
+                                {q.attempts > 0 ? `${q.error_rate}% wrong (${q.wrong_count}/${q.attempts})` : "Awaiting responses"}
+                              </span>
                             </div>
-                          ))
-                        )}
+                            <p className="text-sm text-slate-100 leading-relaxed">{q.stem}</p>
+                            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                              <div className="flex items-center gap-1.5">
+                                {["A", "B", "C", "D"].map((letter) => {
+                                  const isKey = letter === q.answer;
+                                  return (
+                                    <span
+                                      key={letter}
+                                      translate="no"
+                                      className={`px-2 py-0.5 rounded font-mono ${
+                                        isKey
+                                          ? "bg-emerald-500/20 border border-emerald-500/50 text-emerald-300 font-bold"
+                                          : "bg-slate-900 border border-slate-800 text-slate-300"
+                                      }`}
+                                    >
+                                      {letter}: {q.option_counts[letter] || 0}
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                              <span className="text-[11px] text-emerald-300">Official Key: <strong translate="no">{q.answer}</strong></span>
+                            </div>
+                          </div>
+                        ))}
                       </div>
                     </div>
 
-                    {/* Top Most-Missed Questions */}
+                    {/* Top Most-Missed Questions Across Classroom History */}
                     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
                       <div>
-                        <h2 className="text-base font-bold text-white">Top Most-Missed Exam Questions</h2>
+                        <h2 className="text-base font-bold text-white">Top Most-Missed Questions (Classroom Only)</h2>
                         <p className="text-xs text-slate-400">
-                          Ranked by real cohort mistakes from PostgreSQL/SQLite — review these blind spots during desk crits.
+                          All-time cohort blind spots from shared classroom sets — bring these into desk crits.
                         </p>
                       </div>
 
@@ -2105,7 +2756,6 @@
                                 <div className="flex flex-wrap items-center gap-2">
                                   <span className="font-mono font-bold px-2 py-0.5 rounded bg-slate-800 text-white">{q.question_id}</span>
                                   <span className="px-2 py-0.5 rounded bg-indigo-500/20 text-indigo-300">{q.subject}</span>
-                                  <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300 font-mono">{q.phase}</span>
                                 </div>
                                 <div className="flex items-center gap-3">
                                   <span className="text-amber-300">★ {q.bookmark_count} saved</span>
@@ -2124,51 +2774,117 @@
                         </div>
                       )}
                     </div>
-
-                    {/* Live Student Roster Table */}
-                    <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
-                      <div className="p-5 border-b border-slate-800">
-                        <h3 className="text-base font-bold text-white">Live Student Roster &amp; Weak Spots</h3>
-                      </div>
-                      <div className="overflow-x-auto">
-                        <table className="w-full text-left text-xs">
-                          <thead className="bg-slate-950 text-slate-400 uppercase">
-                            <tr>
-                              <th className="px-4 py-3">Student</th>
-                              <th className="px-4 py-3">Typology</th>
-                              <th className="px-4 py-3">Streak</th>
-                              <th className="px-4 py-3">XP</th>
-                              <th className="px-4 py-3">Accuracy</th>
-                              <th className="px-4 py-3">Weakest Subject</th>
-                            </tr>
-                          </thead>
-                          <tbody className="divide-y divide-slate-800">
-                            {analyticsData.student_roster.map((st) => (
-                              <tr key={st.user_id} className="hover:bg-slate-800/40">
-                                <td className="px-4 py-3">
-                                  <div className="font-semibold text-white">{st.display_name}</div>
-                                  <div className="text-[11px] text-slate-400">{st.username}</div>
-                                </td>
-                                <td className="px-4 py-3">
-                                  <span translate="no" className="px-2 py-0.5 rounded bg-slate-800 text-slate-200">{st.typology_primary}</span>
-                                </td>
-                                <td className="px-4 py-3 font-bold text-amber-400">
-                                  🔥 {st.streak_count}d {st.completed_today && <span className="text-emerald-400 text-[10px]">✓</span>}
-                                </td>
-                                <td className="px-4 py-3 font-bold text-emerald-400">⚡ {st.xp}</td>
-                                <td className="px-4 py-3">{st.accuracy}% ({st.attempts})</td>
-                                <td className="px-4 py-3 text-rose-300">{st.weakest_subject}</td>
-                              </tr>
-                            ))}
-                          </tbody>
-                        </table>
-                      </div>
-                    </div>
                   </div>
                 )
               )}
 
-              {/* TEACHER TAB 2: LIVE CLASS LEADERBOARD */}
+              {/* TEACHER TAB 2: INDIVIDUAL STUDENT SUBMISSIONS DRILL-DOWN */}
+              {teacherTab === "submissions" && (
+                !analyticsData ? (
+                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center text-xs text-slate-400">
+                    Select or create a classroom to inspect student submissions.
+                  </div>
+                ) : (
+                  <div className="space-y-4">
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-5 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <h2 className="text-base font-bold text-white">📝 Individual Student Submission Log</h2>
+                        <p className="text-xs text-slate-400">
+                          Click any submission to see all 5 questions, the student’s exact A/B/C/D choice, and correctness.
+                        </p>
+                      </div>
+                      <select
+                        value={submissionFilterUserId}
+                        onChange={(e) => setSubmissionFilterUserId(e.target.value)}
+                        className="bg-slate-950 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white"
+                      >
+                        <option value="ALL">All Students ({analyticsData.recent_submissions.length} submissions)</option>
+                        {(leaderboardData?.leaderboard || []).map((st) => (
+                          <option key={st.user_id} value={st.user_id}>
+                            {st.display_name}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {analyticsData.recent_submissions.filter((s) => submissionFilterUserId === "ALL" || s.user_id === submissionFilterUserId).length === 0 ? (
+                      <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center text-xs text-slate-400">
+                        No submissions match this filter yet.
+                      </div>
+                    ) : (
+                      <div className="space-y-3">
+                        {analyticsData.recent_submissions
+                          .filter((s) => submissionFilterUserId === "ALL" || s.user_id === submissionFilterUserId)
+                          .map((sub) => {
+                            const isOpen = !!expandedSubmissions[sub.submission_id];
+                            return (
+                              <div key={sub.submission_id} className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedSubmissions((p) => ({ ...p, [sub.submission_id]: !p[sub.submission_id] }))}
+                                  className="w-full p-4 flex flex-wrap items-center justify-between gap-3 text-left hover:bg-slate-800/30 transition"
+                                >
+                                  <div>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                      <span className="font-bold text-sm text-white">{sub.display_name}</span>
+                                      <span className="text-[11px] font-mono px-2 py-0.5 rounded bg-slate-950 text-slate-300 border border-slate-800">
+                                        {sub.quest_date} · Set #{sub.set_number} · W{sub.week} ({sub.phase})
+                                      </span>
+                                    </div>
+                                    <div className="flex items-center gap-1.5 mt-2">
+                                      {sub.details.map((d, i) => (
+                                        <span
+                                          key={i}
+                                          translate="no"
+                                          className={`px-2 py-0.5 rounded text-[11px] font-mono font-bold ${
+                                            d.is_correct
+                                              ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/30"
+                                              : "bg-rose-500/20 text-rose-300 border border-rose-500/30"
+                                          }`}
+                                        >
+                                          Q{i + 1}:{d.selected_letter} {d.is_correct ? "✓" : "✕"}
+                                        </span>
+                                      ))}
+                                    </div>
+                                  </div>
+
+                                  <div className="flex items-center gap-4 text-xs">
+                                    <div className="text-right">
+                                      <div className="font-bold text-base text-white">{sub.score} / {sub.total_questions}</div>
+                                      <div className="text-[11px] text-emerald-400">+{sub.xp_earned} XP</div>
+                                    </div>
+                                    <span className="text-slate-400">{isOpen ? "▲" : "▼"}</span>
+                                  </div>
+                                </button>
+
+                                {isOpen && (
+                                  <div className="border-t border-slate-800 bg-slate-950/60 p-4 space-y-2.5 text-xs">
+                                    {sub.details.map((d, idx) => (
+                                      <div key={idx} className="p-3 rounded-xl bg-slate-900 border border-slate-800 space-y-1">
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                          <div className="flex items-center gap-2">
+                                            <span className="font-mono font-bold text-white">Q{idx + 1} · {d.question_id}</span>
+                                            <span className="px-2 py-0.5 rounded bg-slate-800 text-slate-300">{d.subject}</span>
+                                          </div>
+                                          <span className={`font-bold ${d.is_correct ? "text-emerald-400" : "text-rose-400"}`}>
+                                            Chosen: <span translate="no">{d.selected_letter}</span> {d.is_correct ? "✓ Correct" : `✕ (Official Key: ${d.correct_letter})`}
+                                          </span>
+                                        </div>
+                                        <p className="text-slate-200 leading-relaxed">{d.stem}</p>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                      </div>
+                    )}
+                  </div>
+                )
+              )}
+
+              {/* TEACHER TAB 3: LIVE CLASS LEADERBOARD */}
               {teacherTab === "leaderboard" && (
                 !leaderboardData ? (
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center text-xs text-slate-400">
@@ -2178,8 +2894,8 @@
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl overflow-hidden shadow-xl">
                     <div className="p-5 border-b border-slate-800 flex flex-wrap items-center justify-between gap-2">
                       <div>
-                        <h2 className="text-base font-bold text-white">🏆 {leaderboardData.classroom.name} — Live Leaderboard</h2>
-                        <p className="text-xs text-slate-400">Ranked by server-verified Daily Streak, XP, and Accuracy</p>
+                        <h2 className="text-base font-bold text-white">🏆 {leaderboardData.classroom.name} — Live Classroom Leaderboard</h2>
+                        <p className="text-xs text-slate-400">Strictly isolated to shared classroom daily sets</p>
                       </div>
                       <span translate="no" className="px-3 py-1 rounded-lg bg-amber-500/15 border border-amber-500/30 text-amber-200 font-mono text-xs font-bold">
                         Code: {leaderboardData.classroom.join_code}
@@ -2200,7 +2916,7 @@
                                 <div>
                                   <div className="font-semibold text-sm text-white">{row.display_name}</div>
                                   <div className="text-[11px] text-slate-400">
-                                    {row.typology_primary} · {row.structural_material} · Accuracy {row.accuracy}%
+                                    {row.submissions_count} sets completed · Accuracy {row.accuracy}%
                                   </div>
                                 </div>
                               </div>
@@ -2209,11 +2925,11 @@
                                   <div className="font-bold text-amber-400">
                                     🔥 {row.streak_count}d {row.completed_today && <span className="text-emerald-400 text-[10px]">✓ Today</span>}
                                   </div>
-                                  <div className="text-[10px] text-slate-500">Streak</div>
+                                  <div className="text-[10px] text-slate-500">Class Streak</div>
                                 </div>
                                 <div className="text-right min-w-[70px]">
                                   <div className="font-bold text-emerald-400">⚡ {row.xp} XP</div>
-                                  <div className="text-[10px] text-slate-500">Score</div>
+                                  <div className="text-[10px] text-slate-500">Class XP</div>
                                 </div>
                               </div>
                             </div>
@@ -2225,71 +2941,246 @@
                 )
               )}
 
-              {/* TEACHER TAB 3: CREATE & MANAGE CLASSROOMS */}
+              {/* TEACHER TAB 4: CLASSROOMS & STUDIO PROJECT SETUP */}
               {teacherTab === "manage" && (
-                <div className="grid sm:grid-cols-2 gap-6">
-                  <form onSubmit={handleCreateClassroom} className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
-                    <h2 className="text-base font-bold text-white">Create a Studio Classroom</h2>
-                    <p className="text-slate-400">
-                      Generates a unique 6-character invite code students can enter to join your class leaderboard and mistake tracking.
-                    </p>
-                    <div>
-                      <label className="block font-semibold text-slate-300 mb-1">Classroom Name</label>
-                      <input
-                        required
-                        placeholder="e.g., NTUST Studio V — Fall 2026"
-                        value={newClassForm.name}
-                        onChange={(e) => setNewClassForm({ ...newClassForm, name: e.target.value })}
-                        className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none"
-                      />
-                    </div>
-                    <div>
-                      <label className="block font-semibold text-slate-300 mb-1">Description (Optional)</label>
-                      <input
-                        placeholder="e.g., Seismic Structural Grid & Mixed-Use Code"
-                        value={newClassForm.description}
-                        onChange={(e) => setNewClassForm({ ...newClassForm, description: e.target.value })}
-                        className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3.5 py-2.5 text-sm text-white outline-none"
-                      />
-                    </div>
-                    <button
-                      type="submit"
-                      disabled={isCreatingClass}
-                      className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-sm shadow"
-                    >
-                      {isCreatingClass ? "Creating..." : "Create Classroom & Generate Code →"}
-                    </button>
-                  </form>
+                <div className="space-y-6">
+                  {/* Edit Active Classroom Assigned Project */}
+                  {editClassProj && (
+                    <form onSubmit={(e) => handleSaveClassroomProject(e, false)} className="bg-slate-900 border border-amber-500/30 rounded-2xl p-6 space-y-4 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <h2 className="text-base font-bold text-white">Configure Active Classroom’s Studio Project</h2>
+                          <p className="text-slate-400">
+                            Every student in this classroom automatically receives the same daily 5-Q quest matching this studio setup.
+                          </p>
+                        </div>
+                        <label className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-amber-200 font-semibold cursor-pointer">
+                          📄 Upload Studio Brief PDF
+                          <input
+                            type="file"
+                            accept=".pdf,application/pdf"
+                            className="hidden"
+                            onChange={(e) => handleTeacherPdfUpload(e.target.files?.[0], "edit")}
+                          />
+                        </label>
+                      </div>
 
-                  <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
-                    <h2 className="text-base font-bold text-white">Your Classrooms ({classrooms.length})</h2>
-                    <div className="space-y-3">
-                      {classrooms.map((cls) => (
-                        <div key={cls.id} className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
-                          <div>
-                            <div className="font-semibold text-sm text-white">{cls.name}</div>
-                            <div className="text-[11px] text-slate-400">
-                              {cls.member_count} enrolled · {cls.description || "Studio Cohort"}
-                            </div>
-                          </div>
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-semibold text-slate-300 mb-1">Studio Project Title</label>
+                          <input
+                            required
+                            value={editClassProj.title}
+                            onChange={(e) => setEditClassProj({ ...editClassProj, title: e.target.value })}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                          />
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-300 mb-1">Structural Material</label>
+                          <select
+                            translate="no"
+                            value={editClassProj.structural_material}
+                            onChange={(e) => setEditClassProj({ ...editClassProj, structural_material: e.target.value })}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                          >
+                            {STRUCTURAL_MATERIALS.map((m) => (
+                              <option key={m.code} value={m.code}>{m.code} · {m.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+
+                      <div className="grid sm:grid-cols-2 gap-3">
+                        <div>
+                          <label className="block font-semibold text-slate-300 mb-1">Primary Building Use Group</label>
+                          <select
+                            translate="no"
+                            value={editClassProj.typology_primary}
+                            onChange={(e) => setEditClassProj({ ...editClassProj, typology_primary: e.target.value })}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
+                          >
+                            {typologyCatalog.map((t) => (
+                              <option key={t.code} value={t.code}>{t.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-300 mb-1">Duration &amp; Current Week</label>
                           <div className="flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() => copyInviteCode(cls.join_code)}
-                              className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-200 font-mono text-xs font-bold"
+                            <select
+                              value={editClassProj.total_weeks}
+                              onChange={(e) => {
+                                const tot = Number(e.target.value);
+                                setEditClassProj((p) => ({ ...p, total_weeks: tot, current_week: Math.min(p.current_week, tot) }));
+                              }}
+                              className="bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
                             >
-                              {copiedCode === cls.join_code ? "Copied!" : cls.join_code}
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => { setSelectedClassroomId(cls.id); setTeacherTab("analytics"); }}
-                              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
+                              <option value={4}>4 Weeks</option>
+                              <option value={8}>8 Weeks</option>
+                              <option value={16}>16 Weeks</option>
+                            </select>
+                            <select
+                              value={editClassProj.current_week}
+                              onChange={(e) => setEditClassProj({ ...editClassProj, current_week: Number(e.target.value) })}
+                              className="flex-1 bg-slate-950 border border-slate-800 rounded-xl px-3 py-2 text-white"
                             >
-                              Open →
-                            </button>
+                              {Array.from({ length: editClassProj.total_weeks }, (_, i) => i + 1).map((w) => (
+                                <option key={w} value={w}>
+                                  Week {w} ({getPhaseFromWeek(w, editClassProj.total_weeks)})
+                                </option>
+                              ))}
+                            </select>
                           </div>
                         </div>
-                      ))}
+                      </div>
+
+                      <div className="flex flex-wrap justify-end gap-2 pt-2">
+                        <button
+                          type="submit"
+                          disabled={isSavingClassProj}
+                          className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-white font-semibold"
+                        >
+                          Save Project Only
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isSavingClassProj}
+                          onClick={() => handleSaveClassroomProject(null, true)}
+                          className="px-5 py-2 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold shadow"
+                        >
+                          {isSavingClassProj ? "Saving..." : "Save & Publish New 5-Q Set →"}
+                        </button>
+                      </div>
+                    </form>
+                  )}
+
+                  <div className="grid sm:grid-cols-2 gap-6">
+                    {/* Create New Classroom + Project Brief */}
+                    <form onSubmit={handleCreateClassroom} className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4 text-xs">
+                      <div className="flex items-center justify-between gap-2">
+                        <h2 className="text-base font-bold text-white">Create New Studio Classroom</h2>
+                        <label className="px-2.5 py-1 rounded-lg bg-slate-800 hover:bg-slate-700 text-amber-200 font-semibold cursor-pointer">
+                          📄 Load PDF
+                          <input
+                            type="file"
+                            accept=".pdf,application/pdf"
+                            className="hidden"
+                            onChange={(e) => handleTeacherPdfUpload(e.target.files?.[0], "create")}
+                          />
+                        </label>
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-300 mb-1">Classroom Name</label>
+                        <input
+                          required
+                          placeholder="e.g., NTUST Studio V — Fall 2026"
+                          value={newClassForm.name}
+                          onChange={(e) => setNewClassForm({ ...newClassForm, name: e.target.value })}
+                          className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3.5 py-2 text-sm text-white outline-none"
+                        />
+                      </div>
+                      <div>
+                        <label className="block font-semibold text-slate-300 mb-1">Assigned Project Title</label>
+                        <input
+                          placeholder="e.g., Urban Timber Co-Living Brief"
+                          value={newClassForm.project_title}
+                          onChange={(e) => setNewClassForm({ ...newClassForm, project_title: e.target.value })}
+                          className="w-full bg-slate-950 border border-slate-800 focus:border-amber-500 rounded-xl px-3.5 py-2 text-sm text-white outline-none"
+                        />
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block font-semibold text-slate-300 mb-1">Use Group</label>
+                          <select
+                            translate="no"
+                            value={newClassForm.typology_primary}
+                            onChange={(e) => setNewClassForm({ ...newClassForm, typology_primary: e.target.value })}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
+                          >
+                            {typologyCatalog.map((t) => (
+                              <option key={t.code} value={t.code}>{t.label}</option>
+                            ))}
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-300 mb-1">Material</label>
+                          <select
+                            translate="no"
+                            value={newClassForm.structural_material}
+                            onChange={(e) => setNewClassForm({ ...newClassForm, structural_material: e.target.value })}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
+                          >
+                            {STRUCTURAL_MATERIALS.map((m) => (
+                              <option key={m.code} value={m.code}>{m.code}</option>
+                            ))}
+                          </select>
+                        </div>
+                      </div>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div>
+                          <label className="block font-semibold text-slate-300 mb-1">Duration</label>
+                          <select
+                            value={newClassForm.total_weeks}
+                            onChange={(e) => setNewClassForm({ ...newClassForm, total_weeks: Number(e.target.value) })}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
+                          >
+                            <option value={4}>4 Weeks</option>
+                            <option value={8}>8 Weeks</option>
+                            <option value={16}>16 Weeks</option>
+                          </select>
+                        </div>
+                        <div>
+                          <label className="block font-semibold text-slate-300 mb-1">Start Week</label>
+                          <input
+                            type="number"
+                            min={1}
+                            max={newClassForm.total_weeks}
+                            value={newClassForm.current_week}
+                            onChange={(e) => setNewClassForm({ ...newClassForm, current_week: Number(e.target.value) })}
+                            className="w-full bg-slate-950 border border-slate-800 rounded-xl px-2.5 py-2 text-white"
+                          />
+                        </div>
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={isCreatingClass}
+                        className="w-full py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-semibold text-sm shadow"
+                      >
+                        {isCreatingClass ? "Creating..." : "Create Classroom & Generate Code →"}
+                      </button>
+                    </form>
+
+                    {/* Existing Classrooms List */}
+                    <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 space-y-4">
+                      <h2 className="text-base font-bold text-white">Your Classrooms ({classrooms.length})</h2>
+                      <div className="space-y-3">
+                        {classrooms.map((cls) => (
+                          <div key={cls.id} className="p-4 rounded-xl bg-slate-950 border border-slate-800 flex items-center justify-between gap-3">
+                            <div>
+                              <div className="font-semibold text-sm text-white">{cls.name}</div>
+                              <div className="text-[11px] text-slate-400">
+                                {cls.member_count} enrolled · {cls.project?.typology_primary} · {cls.project?.structural_material} · W{cls.project?.effective_week}/{cls.project?.total_weeks}
+                              </div>
+                            </div>
+                            <div className="flex items-center gap-2">
+                              <button
+                                type="button"
+                                onClick={() => copyInviteCode(cls.join_code)}
+                                className="px-2.5 py-1.5 rounded-lg bg-amber-500/15 border border-amber-500/40 text-amber-200 font-mono text-xs font-bold"
+                              >
+                                {copiedCode === cls.join_code ? "Copied!" : cls.join_code}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => { setSelectedClassroomId(cls.id); setTeacherTab("analytics"); }}
+                                className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white text-xs font-semibold"
+                              >
+                                Open →
+                              </button>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
                     </div>
                   </div>
                 </div>

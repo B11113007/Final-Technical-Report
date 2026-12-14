@@ -70,6 +70,38 @@ def ensure_question_columns():
     )
 
 
+def ensure_classroom_columns():
+    """Safely add teacher-assigned project link to classrooms table if missing."""
+    _ensure_columns(
+        "classrooms",
+        {
+            "project_id": "TEXT",
+        },
+    )
+
+
+def ensure_classroom_member_columns():
+    """Safely add isolated classroom XP & streak columns to classroom_members."""
+    _ensure_columns(
+        "classroom_members",
+        {
+            "classroom_xp": "INTEGER NOT NULL DEFAULT 0",
+            "classroom_streak": "INTEGER NOT NULL DEFAULT 0",
+            "last_completed_date": "TEXT",
+        },
+    )
+
+
+def ensure_saved_question_columns():
+    """Safely add classroom_id isolation column to saved_questions."""
+    _ensure_columns(
+        "saved_questions",
+        {
+            "classroom_id": "TEXT",
+        },
+    )
+
+
 def get_db():
     """Provide a database session per request."""
     db = SessionLocal()

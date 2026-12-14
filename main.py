@@ -4,7 +4,7 @@ from pathlib import Path
 import secrets
 from typing import Dict, List, Optional
 import uuid
-from fastapi import Depends, FastAPI, File, HTTPException, Request, Response, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Response, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field
@@ -13,10 +13,12 @@ from sqlalchemy.orm import Session
 from auth import (
     COOKIE_NAME,
     clear_session_cookie,
+    compute_next_streak,
     create_session,
     delete_session,
     extract_request_token,
     get_effective_streak,
+    get_effective_streak_from_values,
     get_optional_user,
     get_taipei_today_str,
     hash_password,
@@ -31,7 +33,9 @@ from database import get_db
 from engine import _serialize_question, assemble_daily_quest, get_phase_for_week
 from models import (
     Classroom,
+    ClassroomDailyQuest,
     ClassroomMember,
+    ClassroomSubmission,
     Project,
     Question,
     SavedQuestion,
@@ -40,7 +44,9 @@ from models import (
 )
 from schemas import (
     ClassroomCreateRequest,
+    ClassroomDailySubmitRequest,
     ClassroomJoinRequest,
+    ClassroomProjectUpdateRequest,
     LoginRequest,
     ProjectCreateRequest,
     ProjectFeatures,
@@ -49,14 +55,14 @@ from schemas import (
     RegisterRequest,
     SyllabusParseResponse,
 )
-from syllabus_parser import TYPOLOGY_DISPLAY_NAMES, TYPOLOGY_ENGLISH_LABELS, parse_syllabus_pdf
+from syllabus_parser import TYPOLOGY_ENGLISH_LABELS, parse_syllabus_pdf
 
 bootstrap_database()
 
 app = FastAPI(
     title="StudioQuest Backend API",
     description="Authenticated 5-Slot Recommendation Engine, Cloud Storage & Classroom Analytics API",
-    version="3.0.0",
+    version="3.1.0",
 )
 
 app.add_middleware(
@@ -108,7 +114,7 @@ def _serialize_project(project: Project) -> ProjectOut:
 
 
 def _serialize_user_me(db: Session, user: User) -> dict:
-    """Build authenticated user profile payload from cloud database state."""
+    """Build authenticated user profile payload from personal cloud database state."""
     today_str = get_taipei_today_str()
     project = db.get(Project, user.active_project_id) if user.active_project_id else None
     if project is None:
@@ -116,7 +122,7 @@ def _serialize_user_me(db: Session, user: User) -> dict:
     saved_ids = [
         r.question_id
         for r in db.query(SavedQuestion)
-        .filter(SavedQuestion.user_id == user.id)
+        .filter(SavedQuestion.user_id == user.id, SavedQuestion.classroom_id.is_(None))
         .order_by(SavedQuestion.created_at.desc())
         .all()
     ]
@@ -229,7 +235,7 @@ def serve_frontend():
 
 
 # =============================================================================
-# AUTHENTICATION & CLOUD PROFILE ENDPOINTS (Zero localStorage / HttpOnly Cookie)
+# AUTHENTICATION & PERSONAL CLOUD PROFILE ENDPOINTS
 # =============================================================================
 
 
@@ -240,7 +246,7 @@ def register_account(
     response: Response,
     db: Session = Depends(get_db),
 ):
-    """Create a Student or Teacher account and issue an HttpOnly session cookie."""
+    """Create a Student or Teacher account and issue a server session token."""
     existing = db.query(User).filter(User.username == payload.username).first()
     if existing:
         raise HTTPException(status_code=409, detail="Username or email is already registered.")
@@ -261,7 +267,7 @@ def register_account(
             Project(
                 id=proj_id,
                 owner_id=user_id,
-                title=f"{payload.display_name.strip()}'s Studio Project",
+                title=f"{payload.display_name.strip()}'s Personal Studio",
                 country="TW",
                 typology_primary="H2",
                 typology_secondary=None,
@@ -334,29 +340,52 @@ def get_current_user_profile(
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
-    """Return authenticated user identity, server XP/streak, project, and saved IDs."""
+    """Return authenticated user identity, personal XP/streak, project, and saved IDs."""
     return _serialize_user_me(db, user)
 
 
 # =============================================================================
-# CLOUD SAVED QUESTIONS ENDPOINTS
+# ISOLATED CLOUD SAVED QUESTIONS ENDPOINTS (Personal vs. Classroom Scoped)
 # =============================================================================
+
+
+def _assert_classroom_access(db: Session, classroom_id: str, user: User) -> Classroom:
+    classroom = db.get(Classroom, classroom_id)
+    if not classroom:
+        raise HTTPException(status_code=404, detail="Classroom not found.")
+    if classroom.teacher_id == user.id:
+        return classroom
+    member = (
+        db.query(ClassroomMember)
+        .filter(
+            ClassroomMember.classroom_id == classroom_id,
+            ClassroomMember.user_id == user.id,
+        )
+        .first()
+    )
+    if not member:
+        raise HTTPException(status_code=403, detail="Join this classroom to access its content.")
+    return classroom
 
 
 @app.get("/api/saved-questions")
 def list_saved_questions(
+    classroom_id: Optional[str] = Query(None),
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
-    """Return full serialized details of questions bookmarked by the logged-in user."""
-    saved_rows = (
-        db.query(SavedQuestion)
-        .filter(SavedQuestion.user_id == user.id)
-        .order_by(SavedQuestion.created_at.desc())
-        .all()
-    )
+    """Return bookmarked questions strictly scoped to Personal (None) or a Classroom."""
+    query = db.query(SavedQuestion).filter(SavedQuestion.user_id == user.id)
+    if classroom_id:
+        _assert_classroom_access(db, classroom_id, user)
+        query = query.filter(SavedQuestion.classroom_id == classroom_id)
+    else:
+        query = query.filter(SavedQuestion.classroom_id.is_(None))
+
+    saved_rows = query.order_by(SavedQuestion.created_at.desc()).all()
     if not saved_rows:
         return {"items": []}
+
     q_ids = [row.question_id for row in saved_rows]
     q_map = {q.id: q for q in db.query(Question).filter(Question.id.in_(q_ids)).all()}
     items = []
@@ -365,6 +394,7 @@ def list_saved_questions(
         if q:
             serialized = _serialize_question(q, q.slot_role or "Saved_Review")
             serialized["saved_at"] = row.created_at.isoformat() if row.created_at else None
+            serialized["classroom_id"] = row.classroom_id
             items.append(serialized)
     return {"items": items}
 
@@ -372,41 +402,54 @@ def list_saved_questions(
 @app.post("/api/saved-questions/{question_id}")
 def save_question_bookmark(
     question_id: str,
+    classroom_id: Optional[str] = Query(None),
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
-    """Bookmark an exam question into the cloud database."""
+    """Bookmark an exam question strictly inside Personal or Classroom scope."""
     q = db.get(Question, question_id)
     if not q:
         raise HTTPException(status_code=404, detail=f"Question '{question_id}' not found.")
-    existing = (
-        db.query(SavedQuestion)
-        .filter(SavedQuestion.user_id == user.id, SavedQuestion.question_id == question_id)
-        .first()
+
+    query = db.query(SavedQuestion).filter(
+        SavedQuestion.user_id == user.id,
+        SavedQuestion.question_id == question_id,
     )
-    if not existing:
-        db.add(SavedQuestion(user_id=user.id, question_id=question_id))
+    if classroom_id:
+        _assert_classroom_access(db, classroom_id, user)
+        query = query.filter(SavedQuestion.classroom_id == classroom_id)
+    else:
+        query = query.filter(SavedQuestion.classroom_id.is_(None))
+
+    if not query.first():
+        db.add(SavedQuestion(user_id=user.id, question_id=question_id, classroom_id=classroom_id))
         db.commit()
-    return {"status": "saved", "question_id": question_id}
+    return {"status": "saved", "question_id": question_id, "classroom_id": classroom_id}
 
 
 @app.delete("/api/saved-questions/{question_id}")
 def delete_question_bookmark(
     question_id: str,
+    classroom_id: Optional[str] = Query(None),
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
-    """Remove a bookmarked exam question from the cloud database."""
-    db.query(SavedQuestion).filter(
+    """Remove a bookmarked exam question from Personal or Classroom scope."""
+    query = db.query(SavedQuestion).filter(
         SavedQuestion.user_id == user.id,
         SavedQuestion.question_id == question_id,
-    ).delete()
+    )
+    if classroom_id:
+        query = query.filter(SavedQuestion.classroom_id == classroom_id)
+    else:
+        query = query.filter(SavedQuestion.classroom_id.is_(None))
+    query.delete()
     db.commit()
-    return {"status": "removed", "question_id": question_id}
+    return {"status": "removed", "question_id": question_id, "classroom_id": classroom_id}
 
 
 # =============================================================================
-# TYPOLOGIES, SYLLABUS PARSER & PROJECT PROFILE ENDPOINTS
+# TYPOLOGIES, SYLLABUS PARSER & PERSONAL PROJECT PROFILE ENDPOINTS
 # =============================================================================
 
 
@@ -468,7 +511,7 @@ def create_or_confirm_project(
     user: Optional[User] = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
-    """Create or update a project manually or from a confirmed PDF draft."""
+    """Create or update a personal project manually or from a confirmed PDF draft."""
     project_id = payload.id or (user.active_project_id if user and user.active_project_id else f"proj_{uuid.uuid4().hex[:8]}")
     effective_current = min(payload.current_week, payload.total_weeks)
     today_str = get_taipei_today_str()
@@ -477,7 +520,6 @@ def create_or_confirm_project(
     existing = db.get(Project, project_id)
     if existing:
         if user and existing.owner_id and existing.owner_id != user.id:
-            # Avoid modifying another user's project; allocate a personal project for this user
             project_id = f"proj_{uuid.uuid4().hex[:8]}"
             existing = None
 
@@ -571,7 +613,7 @@ def update_project(
 
 
 # =============================================================================
-# 5-SLOT DAILY QUEST ASSEMBLY & SERVER-GRADED SUBMISSION
+# PERSONAL 5-SLOT DAILY QUEST (Completely Isolated From Classrooms)
 # =============================================================================
 
 
@@ -628,7 +670,7 @@ def submit_quest(
     user: Optional[User] = Depends(get_optional_user),
     db: Session = Depends(get_db),
 ):
-    """Grade quest answers server-side, update history, XP, and server-enforced 1/day streak."""
+    """Grade personal quest answers server-side; never alters classroom streaks or analytics."""
     now = datetime.now(timezone.utc)
     effective_user_id = user.id if user else payload.user_id
     proj_id = payload.project_id or (user.active_project_id if user and user.active_project_id else "ntust_coliving_01")
@@ -730,12 +772,123 @@ def reset_project_history(
 
 
 # =============================================================================
-# CLASSROOM COMMUNITY, LEADERBOARD & TEACHER MISTAKE ANALYTICS
+# CLASSROOM COMMUNITY, SHARED DAILY 5-Q QUEST & TEACHER ANALYTICS
 # =============================================================================
+
+
+def _ensure_classroom_project(db: Session, classroom: Classroom) -> Project:
+    """Guarantee every classroom has an associated teacher-configured Project."""
+    proj = db.get(Project, classroom.project_id) if classroom.project_id else None
+    if proj is not None:
+        return proj
+    today_str = get_taipei_today_str()
+    default_features = {
+        "has_mezzanine": False,
+        "has_basement_parking": True,
+        "has_atrium": True,
+        "has_mep_plant_rooms": False,
+        "requires_barrier_free_units": True,
+    }
+    proj = Project(
+        id=f"proj_{classroom.id}",
+        owner_id=classroom.teacher_id,
+        title=f"{classroom.name} Studio Project",
+        country="TW",
+        typology_primary="H2",
+        typology_secondary=None,
+        structural_material="RC",
+        current_week=1,
+        total_weeks=8,
+        start_week=1,
+        start_date=today_str,
+        features=json.dumps(default_features, ensure_ascii=False),
+    )
+    db.add(proj)
+    classroom.project_id = proj.id
+    db.commit()
+    db.refresh(proj)
+    return proj
+
+
+def _get_or_create_daily_quest(
+    db: Session,
+    classroom: Classroom,
+    force_new: bool = False,
+) -> tuple[ClassroomDailyQuest, Project, list[dict]]:
+    """Fetch today's shared 5-Q set for a classroom, or generate a uniform 5-Q set."""
+    today_str = get_taipei_today_str()
+    proj = _ensure_classroom_project(db, classroom)
+
+    existing_today = (
+        db.query(ClassroomDailyQuest)
+        .filter(
+            ClassroomDailyQuest.classroom_id == classroom.id,
+            ClassroomDailyQuest.quest_date == today_str,
+        )
+        .order_by(ClassroomDailyQuest.set_number.desc())
+        .all()
+    )
+
+    daily_quest = existing_today[0] if (existing_today and not force_new) else None
+
+    if daily_quest is None:
+        next_set = (existing_today[0].set_number + 1) if existing_today else 1
+        exclude_ids: set[str] = set()
+        for prev in existing_today:
+            try:
+                exclude_ids.update(json.loads(prev.question_ids or "[]"))
+            except json.JSONDecodeError:
+                pass
+
+        target_week = compute_effective_week(proj)
+        target_phase = get_phase_for_week(target_week, proj.total_weeks or 8)
+        assembled = assemble_daily_quest(
+            db=db,
+            project=proj,
+            week=target_week,
+            user_id=None,  # Uniform cohort selection (same 5 questions for everyone in class)
+            exclude_ids=exclude_ids,
+        )
+        q_ids = [q["id"] for q in assembled["questions"]]
+        daily_quest = ClassroomDailyQuest(
+            id=f"cdq_{classroom.id}_{today_str}_{next_set}",
+            classroom_id=classroom.id,
+            quest_date=today_str,
+            set_number=next_set,
+            week=target_week,
+            phase=target_phase,
+            question_ids=json.dumps(q_ids),
+        )
+        db.add(daily_quest)
+        db.commit()
+        db.refresh(daily_quest)
+
+    try:
+        q_ids = json.loads(daily_quest.question_ids or "[]")
+    except json.JSONDecodeError:
+        q_ids = []
+
+    q_map = {q.id: q for q in db.query(Question).filter(Question.id.in_(q_ids)).all()} if q_ids else {}
+    slot_roles = [
+        "Slot_1_Law_Focus",
+        "Slot_2_Construction_Focus",
+        "Slot_3_MEP_Context",
+        "Slot_4_Structure_Intuition",
+        "Slot_5_Practical_Trivia",
+    ]
+    serialized_questions = []
+    for idx, qid in enumerate(q_ids):
+        q = q_map.get(qid)
+        if q:
+            role_label = slot_roles[idx] if idx < len(slot_roles) else "Slot_5_Practical_Trivia"
+            serialized_questions.append(_serialize_question(q, role_label))
+
+    return daily_quest, proj, serialized_questions
 
 
 def _serialize_classroom_summary(db: Session, classroom: Classroom) -> dict:
     teacher = db.get(User, classroom.teacher_id)
+    proj = _ensure_classroom_project(db, classroom)
     member_count = (
         db.query(ClassroomMember)
         .filter(ClassroomMember.classroom_id == classroom.id)
@@ -749,6 +902,7 @@ def _serialize_classroom_summary(db: Session, classroom: Classroom) -> dict:
         "teacher_id": classroom.teacher_id,
         "teacher_name": teacher.display_name if teacher else "Instructor",
         "member_count": member_count,
+        "project": _serialize_project(proj).model_dump(),
         "created_at": classroom.created_at.isoformat() if classroom.created_at else None,
     }
 
@@ -759,17 +913,79 @@ def create_classroom(
     teacher: User = Depends(require_teacher),
     db: Session = Depends(get_db),
 ):
-    """Instructor-only endpoint to create a classroom with a 6-char invite code."""
+    """Instructor-only endpoint to create a classroom & assign its design project."""
+    classroom_id = f"cls_{uuid.uuid4().hex[:8]}"
+    proj_id = f"proj_{classroom_id}"
+    today_str = get_taipei_today_str()
+    effective_current = min(payload.current_week, payload.total_weeks)
+
+    proj = Project(
+        id=proj_id,
+        owner_id=teacher.id,
+        title=(payload.project_title or f"{payload.name.strip()} Studio Project").strip(),
+        country="TW",
+        typology_primary=payload.typology_primary or "H2",
+        typology_secondary=payload.typology_secondary,
+        structural_material=payload.structural_material or "RC",
+        current_week=effective_current,
+        total_weeks=payload.total_weeks,
+        start_week=effective_current,
+        start_date=today_str,
+        features=json.dumps(payload.features.model_dump(), ensure_ascii=False),
+    )
+    db.add(proj)
+
     classroom = Classroom(
-        id=f"cls_{uuid.uuid4().hex[:8]}",
+        id=classroom_id,
         name=payload.name.strip(),
         description=(payload.description or "").strip(),
         join_code=_generate_join_code(db),
         teacher_id=teacher.id,
+        project_id=proj_id,
     )
     db.add(classroom)
     db.commit()
     db.refresh(classroom)
+
+    # Pre-generate Set #1 of today's uniform 5-Q classroom quest
+    _get_or_create_daily_quest(db, classroom, force_new=False)
+    return _serialize_classroom_summary(db, classroom)
+
+
+@app.patch("/api/classrooms/{classroom_id}/project")
+def update_classroom_project(
+    classroom_id: str,
+    payload: ClassroomProjectUpdateRequest,
+    teacher: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+):
+    """Instructor-only endpoint to configure or adjust a classroom's studio project."""
+    classroom = db.get(Classroom, classroom_id)
+    if not classroom:
+        raise HTTPException(status_code=404, detail="Classroom not found.")
+    if classroom.teacher_id != teacher.id:
+        raise HTTPException(status_code=403, detail="Only the owning instructor can update this classroom project.")
+
+    proj = _ensure_classroom_project(db, classroom)
+    if payload.title is not None:
+        proj.title = payload.title.strip()
+    if payload.typology_primary is not None:
+        proj.typology_primary = payload.typology_primary
+    if payload.typology_secondary is not None:
+        proj.typology_secondary = payload.typology_secondary
+    if payload.structural_material is not None:
+        proj.structural_material = payload.structural_material
+    if payload.total_weeks is not None:
+        proj.total_weeks = payload.total_weeks
+    if payload.current_week is not None:
+        clamped = min(payload.current_week, proj.total_weeks)
+        proj.current_week = clamped
+        proj.start_week = clamped
+        proj.start_date = get_taipei_today_str()
+    if payload.features is not None:
+        proj.features = json.dumps(payload.features.model_dump(), ensure_ascii=False)
+
+    db.commit()
     return _serialize_classroom_summary(db, classroom)
 
 
@@ -825,7 +1041,15 @@ def join_classroom(
         .first()
     )
     if not existing:
-        db.add(ClassroomMember(classroom_id=classroom.id, user_id=user.id))
+        db.add(
+            ClassroomMember(
+                classroom_id=classroom.id,
+                user_id=user.id,
+                classroom_xp=0,
+                classroom_streak=0,
+                last_completed_date=None,
+            )
+        )
         db.commit()
 
     return {"status": "joined", "classroom": _serialize_classroom_summary(db, classroom)}
@@ -846,12 +1070,88 @@ def leave_classroom(
     return {"status": "left", "classroom_id": classroom_id}
 
 
-def _assert_classroom_access(db: Session, classroom_id: str, user: User) -> Classroom:
-    classroom = db.get(Classroom, classroom_id)
-    if not classroom:
-        raise HTTPException(status_code=404, detail="Classroom not found.")
-    if classroom.teacher_id == user.id:
-        return classroom
+@app.get("/api/classrooms/{classroom_id}/daily-quest")
+def get_classroom_daily_quest(
+    classroom_id: str,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Return today's uniform 5-question classroom quest and whether user already completed it."""
+    classroom = _assert_classroom_access(db, classroom_id, user)
+    today_str = get_taipei_today_str()
+    daily_quest, proj, questions = _get_or_create_daily_quest(db, classroom, force_new=False)
+
+    member = (
+        db.query(ClassroomMember)
+        .filter(
+            ClassroomMember.classroom_id == classroom_id,
+            ClassroomMember.user_id == user.id,
+        )
+        .first()
+    )
+    submission = (
+        db.query(ClassroomSubmission)
+        .filter(
+            ClassroomSubmission.classroom_id == classroom_id,
+            ClassroomSubmission.daily_quest_id == daily_quest.id,
+            ClassroomSubmission.user_id == user.id,
+        )
+        .first()
+    )
+
+    my_sub_payload = None
+    if submission:
+        try:
+            details = json.loads(submission.details_json or "[]")
+        except json.JSONDecodeError:
+            details = []
+        my_sub_payload = {
+            "submission_id": submission.id,
+            "score": submission.score,
+            "total_questions": submission.total_questions,
+            "xp_earned": submission.xp_earned,
+            "submitted_at": submission.submitted_at.isoformat() if submission.submitted_at else None,
+            "details": details,
+        }
+
+    saved_ids = [
+        r.question_id
+        for r in db.query(SavedQuestion)
+        .filter(SavedQuestion.user_id == user.id, SavedQuestion.classroom_id == classroom_id)
+        .all()
+    ]
+
+    return {
+        "classroom": _serialize_classroom_summary(db, classroom),
+        "daily_quest_id": daily_quest.id,
+        "quest_date": daily_quest.quest_date,
+        "set_number": daily_quest.set_number,
+        "week": daily_quest.week,
+        "phase": daily_quest.phase,
+        "project": _serialize_project(proj).model_dump(),
+        "questions": questions,
+        "already_submitted": submission is not None,
+        "my_submission": my_sub_payload,
+        "classroom_xp": int(member.classroom_xp or 0) if member else 0,
+        "classroom_streak": (
+            get_effective_streak_from_values(member.classroom_streak, member.last_completed_date, today_str)
+            if member
+            else 0
+        ),
+        "completed_today": (member.last_completed_date == today_str) if member else False,
+        "saved_question_ids": saved_ids,
+    }
+
+
+@app.post("/api/classrooms/{classroom_id}/daily-quest/submit")
+def submit_classroom_daily_quest(
+    classroom_id: str,
+    payload: ClassroomDailySubmitRequest,
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Grade & lock a student's submission for today's shared classroom 5-Q quest (max 1x/set)."""
+    classroom = _assert_classroom_access(db, classroom_id, user)
     member = (
         db.query(ClassroomMember)
         .filter(
@@ -861,8 +1161,161 @@ def _assert_classroom_access(db: Session, classroom_id: str, user: User) -> Clas
         .first()
     )
     if not member:
-        raise HTTPException(status_code=403, detail="Join this classroom to view its leaderboard.")
-    return classroom
+        raise HTTPException(status_code=403, detail="Only enrolled students can submit classroom quests.")
+
+    daily_quest = db.get(ClassroomDailyQuest, payload.daily_quest_id)
+    if not daily_quest or daily_quest.classroom_id != classroom_id:
+        raise HTTPException(status_code=404, detail="Daily classroom quest not found.")
+
+    dup = (
+        db.query(ClassroomSubmission)
+        .filter(
+            ClassroomSubmission.classroom_id == classroom_id,
+            ClassroomSubmission.daily_quest_id == daily_quest.id,
+            ClassroomSubmission.user_id == user.id,
+        )
+        .first()
+    )
+    if dup:
+        raise HTTPException(
+            status_code=409,
+            detail="You have already completed today's classroom quest. Practice freely in Personal Mode!",
+        )
+
+    try:
+        expected_q_ids = json.loads(daily_quest.question_ids or "[]")
+    except json.JSONDecodeError:
+        expected_q_ids = []
+
+    q_map = {q.id: q for q in db.query(Question).filter(Question.id.in_(expected_q_ids)).all()} if expected_q_ids else {}
+    option_keys = ["A", "B", "C", "D"]
+    now = datetime.now(timezone.utc)
+    today_str = get_taipei_today_str()
+
+    # Keep history isolated under classroom.project_id
+    cls_proj_id = classroom.project_id or f"proj_{classroom_id}"
+    existing_hist = {
+        h.question_id: h
+        for h in db.query(UserQuestionHistory)
+        .filter(
+            UserQuestionHistory.user_id == user.id,
+            UserQuestionHistory.project_id == cls_proj_id,
+        )
+        .all()
+    }
+
+    details = []
+    score = 0
+    for item in payload.results:
+        if expected_q_ids and item.question_id not in expected_q_ids:
+            continue
+        q = q_map.get(item.question_id)
+        if not q:
+            continue
+        corr_idx = option_keys.index(q.answer) if q.answer in option_keys else 0
+        is_ok = item.selected_index == corr_idx
+        if is_ok:
+            score += 1
+        details.append(
+            {
+                "question_id": q.id,
+                "selected_index": item.selected_index,
+                "selected_letter": option_keys[item.selected_index],
+                "correct_index": corr_idx,
+                "correct_letter": option_keys[corr_idx],
+                "is_correct": is_ok,
+            }
+        )
+
+        hist = existing_hist.get(q.id)
+        if hist is None:
+            hist = UserQuestionHistory(
+                user_id=user.id,
+                project_id=cls_proj_id,
+                question_id=q.id,
+                seen_count=1,
+                cycle_seen=1,
+                correct_count=1 if is_ok else 0,
+                wrong_count=0 if is_ok else 1,
+                is_relevant=1 if item.is_relevant else 0,
+                last_seen_at=now,
+            )
+            db.add(hist)
+            existing_hist[q.id] = hist
+        else:
+            hist.seen_count += 1
+            hist.cycle_seen += 1
+            if is_ok:
+                hist.correct_count += 1
+            else:
+                hist.wrong_count += 1
+            hist.last_seen_at = now
+
+    xp_earned = score * 20
+    sub = ClassroomSubmission(
+        id=f"csub_{uuid.uuid4().hex[:10]}",
+        classroom_id=classroom_id,
+        daily_quest_id=daily_quest.id,
+        user_id=user.id,
+        quest_date=daily_quest.quest_date,
+        set_number=daily_quest.set_number,
+        week=daily_quest.week,
+        phase=daily_quest.phase,
+        score=score,
+        total_questions=len(details),
+        xp_earned=xp_earned,
+        details_json=json.dumps(details, ensure_ascii=False),
+        submitted_at=now,
+    )
+    db.add(sub)
+
+    member.classroom_xp = int(member.classroom_xp or 0) + xp_earned
+    next_streak, next_date, streak_inc = compute_next_streak(
+        member.classroom_streak, member.last_completed_date, today_str
+    )
+    member.classroom_streak = next_streak
+    member.last_completed_date = next_date
+
+    db.commit()
+
+    return {
+        "status": "success",
+        "submission_id": sub.id,
+        "daily_quest_id": daily_quest.id,
+        "score": score,
+        "total_questions": len(details),
+        "xp_earned": xp_earned,
+        "classroom_xp": member.classroom_xp,
+        "classroom_streak": member.classroom_streak,
+        "streak_incremented": streak_inc,
+        "details": details,
+    }
+
+
+@app.post("/api/classrooms/{classroom_id}/daily-quest/publish")
+def publish_new_classroom_quest(
+    classroom_id: str,
+    teacher: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+):
+    """Instructor-only endpoint to publish a fresh 5-Q cohort set immediately."""
+    classroom = db.get(Classroom, classroom_id)
+    if not classroom:
+        raise HTTPException(status_code=404, detail="Classroom not found.")
+    if classroom.teacher_id != teacher.id:
+        raise HTTPException(status_code=403, detail="Only the owning instructor can publish sets.")
+
+    daily_quest, proj, questions = _get_or_create_daily_quest(db, classroom, force_new=True)
+    return {
+        "status": "published",
+        "daily_quest_id": daily_quest.id,
+        "quest_date": daily_quest.quest_date,
+        "set_number": daily_quest.set_number,
+        "week": daily_quest.week,
+        "phase": daily_quest.phase,
+        "project": _serialize_project(proj).model_dump(),
+        "questions": questions,
+    }
 
 
 @app.get("/api/classrooms/{classroom_id}/leaderboard")
@@ -871,59 +1324,57 @@ def get_classroom_leaderboard(
     user: User = Depends(require_user),
     db: Session = Depends(get_db),
 ):
-    """Return live Streak & XP rankings for all members in a classroom."""
+    """Return isolated Classroom Streak & XP rankings strictly from classroom submissions."""
     classroom = _assert_classroom_access(db, classroom_id, user)
     today_str = get_taipei_today_str()
+    proj = _ensure_classroom_project(db, classroom)
 
     memberships = (
         db.query(ClassroomMember)
         .filter(ClassroomMember.classroom_id == classroom_id)
         .all()
     )
-    member_ids = [m.user_id for m in memberships]
-    if not member_ids:
+    if not memberships:
         return {
             "classroom": _serialize_classroom_summary(db, classroom),
             "leaderboard": [],
         }
 
-    users = db.query(User).filter(User.id.in_(member_ids)).all()
-    histories = (
-        db.query(UserQuestionHistory)
-        .filter(UserQuestionHistory.user_id.in_(member_ids))
+    member_ids = [m.user_id for m in memberships]
+    users = {u.id: u for u in db.query(User).filter(User.id.in_(member_ids)).all()}
+    submissions = (
+        db.query(ClassroomSubmission)
+        .filter(ClassroomSubmission.classroom_id == classroom_id)
         .all()
-    )
-    proj_ids = [u.active_project_id for u in users if u.active_project_id]
-    projects = (
-        {p.id: p for p in db.query(Project).filter(Project.id.in_(proj_ids)).all()}
-        if proj_ids
-        else {}
     )
 
     stats_by_user: dict[str, dict[str, int]] = {}
-    for h in histories:
-        st = stats_by_user.setdefault(h.user_id, {"correct": 0, "wrong": 0, "attempts": 0})
-        st["correct"] += int(h.correct_count or 0)
-        st["wrong"] += int(h.wrong_count or 0)
-        st["attempts"] += int(h.correct_count or 0) + int(h.wrong_count or 0)
+    for s in submissions:
+        st = stats_by_user.setdefault(s.user_id, {"correct": 0, "total": 0, "sets": 0})
+        st["correct"] += int(s.score or 0)
+        st["total"] += int(s.total_questions or 0)
+        st["sets"] += 1
 
     entries = []
-    for u in users:
-        st = stats_by_user.get(u.id, {"correct": 0, "wrong": 0, "attempts": 0})
-        acc = round((st["correct"] / st["attempts"]) * 100, 1) if st["attempts"] > 0 else 0.0
-        eff_streak = get_effective_streak(u, today_str)
-        proj = projects.get(u.active_project_id) if u.active_project_id else None
+    for m in memberships:
+        u = users.get(m.user_id)
+        if not u:
+            continue
+        st = stats_by_user.get(u.id, {"correct": 0, "total": 0, "sets": 0})
+        acc = round((st["correct"] / st["total"]) * 100, 1) if st["total"] > 0 else 0.0
+        eff_streak = get_effective_streak_from_values(m.classroom_streak, m.last_completed_date, today_str)
         entries.append(
             {
                 "user_id": u.id,
                 "display_name": u.display_name,
-                "xp": int(u.xp or 0),
+                "xp": int(m.classroom_xp or 0),
                 "streak_count": eff_streak,
-                "completed_today": u.last_completed_date == today_str,
-                "attempts": st["attempts"],
+                "completed_today": m.last_completed_date == today_str,
+                "submissions_count": st["sets"],
+                "attempts": st["total"],
                 "accuracy": acc,
-                "typology_primary": proj.typology_primary if proj else "—",
-                "structural_material": proj.structural_material if proj else "—",
+                "typology_primary": proj.typology_primary,
+                "structural_material": proj.structural_material,
                 "is_me": u.id == user.id,
             }
         )
@@ -944,7 +1395,7 @@ def get_classroom_mistake_analytics(
     teacher: User = Depends(require_teacher),
     db: Session = Depends(get_db),
 ):
-    """Instructor-only real-time mistake analytics aggregated across enrolled students."""
+    """Instructor-only real-time classroom analytics, today's 5-Q breakdown & submission drill-down."""
     classroom = db.get(Classroom, classroom_id)
     if not classroom:
         raise HTTPException(status_code=404, detail="Classroom not found.")
@@ -952,104 +1403,191 @@ def get_classroom_mistake_analytics(
         raise HTTPException(status_code=403, detail="Only the owning instructor can view analytics.")
 
     today_str = get_taipei_today_str()
+    daily_quest, _proj, _today_qs = _get_or_create_daily_quest(db, classroom, force_new=False)
+
     memberships = (
         db.query(ClassroomMember)
         .filter(ClassroomMember.classroom_id == classroom_id)
         .all()
     )
     member_ids = [m.user_id for m in memberships]
+    member_map = {m.user_id: m for m in memberships}
 
     if not member_ids:
         return {
             "classroom": _serialize_classroom_summary(db, classroom),
             "summary": {
                 "student_count": 0,
-                "active_today_count": 0,
-                "total_attempts": 0,
-                "cohort_accuracy": 0.0,
-                "top_weak_subject": None,
+                "completed_today_count": 0,
+                "completion_rate": 0.0,
+                "at_risk_count": 0,
+                "top_bookmarked": None,
+            },
+            "today_quest": {
+                "daily_quest_id": daily_quest.id,
+                "quest_date": daily_quest.quest_date,
+                "set_number": daily_quest.set_number,
+                "week": daily_quest.week,
+                "phase": daily_quest.phase,
+                "submissions_count": 0,
+                "questions": [],
             },
             "subject_breakdown": [],
-            "phase_breakdown": [],
             "top_missed_questions": [],
-            "student_roster": [],
+            "recent_submissions": [],
         }
 
-    students = db.query(User).filter(User.id.in_(member_ids)).all()
-    histories = (
-        db.query(UserQuestionHistory)
-        .filter(UserQuestionHistory.user_id.in_(member_ids))
+    users = {u.id: u for u in db.query(User).filter(User.id.in_(member_ids)).all()}
+    submissions = (
+        db.query(ClassroomSubmission)
+        .filter(
+            ClassroomSubmission.classroom_id == classroom_id,
+            ClassroomSubmission.user_id.in_(member_ids),
+        )
+        .order_by(ClassroomSubmission.submitted_at.desc())
         .all()
     )
     saved_rows = (
         db.query(SavedQuestion)
-        .filter(SavedQuestion.user_id.in_(member_ids))
+        .filter(
+            SavedQuestion.classroom_id == classroom_id,
+            SavedQuestion.user_id.in_(member_ids),
+        )
         .all()
     )
 
-    q_ids = list({h.question_id for h in histories})
-    q_map = {q.id: q for q in db.query(Question).filter(Question.id.in_(q_ids)).all()} if q_ids else {}
-    proj_ids = [u.active_project_id for u in students if u.active_project_id]
-    proj_map = {p.id: p for p in db.query(Project).filter(Project.id.in_(proj_ids)).all()} if proj_ids else {}
+    # Gather all question IDs referenced across today's quest, submissions, and bookmarks
+    try:
+        today_q_ids = json.loads(daily_quest.question_ids or "[]")
+    except json.JSONDecodeError:
+        today_q_ids = []
+
+    referenced_q_ids = set(today_q_ids)
+    for sv in saved_rows:
+        referenced_q_ids.add(sv.question_id)
+
+    parsed_submissions: list[tuple[ClassroomSubmission, list[dict]]] = []
+    for sub in submissions:
+        try:
+            det = json.loads(sub.details_json or "[]")
+        except json.JSONDecodeError:
+            det = []
+        parsed_submissions.append((sub, det))
+        for d in det:
+            if d.get("question_id"):
+                referenced_q_ids.add(d["question_id"])
+
+    q_map = (
+        {q.id: q for q in db.query(Question).filter(Question.id.in_(list(referenced_q_ids))).all()}
+        if referenced_q_ids
+        else {}
+    )
 
     bookmarks_by_q: dict[str, int] = {}
     for sv in saved_rows:
         bookmarks_by_q[sv.question_id] = bookmarks_by_q.get(sv.question_id, 0) + 1
 
-    q_agg: dict[str, dict] = {}
+    top_bookmarked = None
+    if bookmarks_by_q:
+        top_qid, top_bm_count = max(bookmarks_by_q.items(), key=lambda kv: kv[1])
+        top_q_obj = q_map.get(top_qid)
+        if top_q_obj:
+            top_bookmarked = {
+                "question_id": top_q_obj.id,
+                "subject": top_q_obj.subject,
+                "stem": top_q_obj.stem,
+                "count": top_bm_count,
+            }
+
+    # Aggregate subject errors, top missed questions, and today's 5-Q option distribution
     subj_agg: dict[str, dict[str, int]] = {}
-    phase_agg: dict[str, dict[str, int]] = {}
-    user_agg: dict[str, dict] = {}
+    q_agg: dict[str, dict] = {}
+    today_opt_counts: dict[str, dict[str, int]] = {
+        qid: {"A": 0, "B": 0, "C": 0, "D": 0} for qid in today_q_ids
+    }
+    today_q_stats: dict[str, dict[str, int]] = {
+        qid: {"wrong": 0, "attempts": 0} for qid in today_q_ids
+    }
 
-    total_correct = 0
-    total_wrong = 0
+    today_completed_users: set[str] = set()
+    today_sub_count = 0
 
-    for h in histories:
-        c = int(h.correct_count or 0)
-        w = int(h.wrong_count or 0)
-        attempts = c + w
-        if attempts <= 0:
-            continue
-        total_correct += c
-        total_wrong += w
+    recent_submissions = []
+    for sub, det in parsed_submissions:
+        u = users.get(sub.user_id)
+        if sub.daily_quest_id == daily_quest.id:
+            today_completed_users.add(sub.user_id)
+            today_sub_count += 1
 
-        q = q_map.get(h.question_id)
-        if q:
-            qa = q_agg.setdefault(
-                q.id,
-                {"question": q, "wrong": 0, "correct": 0, "attempts": 0, "students_missed": set()},
+        enriched_details = []
+        for d in det:
+            qid = d.get("question_id")
+            q = q_map.get(qid)
+            is_ok = bool(d.get("is_correct"))
+            sel_letter = d.get("selected_letter") or "?"
+
+            if q:
+                sa = subj_agg.setdefault(q.subject, {"wrong": 0, "attempts": 0})
+                sa["attempts"] += 1
+                if not is_ok:
+                    sa["wrong"] += 1
+
+                qa = q_agg.setdefault(
+                    q.id,
+                    {"question": q, "wrong": 0, "attempts": 0},
+                )
+                qa["attempts"] += 1
+                if not is_ok:
+                    qa["wrong"] += 1
+
+            if sub.daily_quest_id == daily_quest.id and qid in today_opt_counts:
+                if sel_letter in today_opt_counts[qid]:
+                    today_opt_counts[qid][sel_letter] += 1
+                today_q_stats[qid]["attempts"] += 1
+                if not is_ok:
+                    today_q_stats[qid]["wrong"] += 1
+
+            enriched_details.append(
+                {
+                    "question_id": qid,
+                    "subject": q.subject if q else "",
+                    "stem": q.stem if q else "",
+                    "selected_index": d.get("selected_index"),
+                    "selected_letter": sel_letter,
+                    "correct_index": d.get("correct_index"),
+                    "correct_letter": d.get("correct_letter") or (q.answer if q else "?"),
+                    "is_correct": is_ok,
+                }
             )
-            qa["wrong"] += w
-            qa["correct"] += c
-            qa["attempts"] += attempts
-            if w > 0:
-                qa["students_missed"].add(h.user_id)
 
-            sa = subj_agg.setdefault(q.subject, {"wrong": 0, "attempts": 0})
-            sa["wrong"] += w
-            sa["attempts"] += attempts
-
-            try:
-                q_phases = json.loads(q.phases) if q.phases else ["S3_Plan"]
-            except json.JSONDecodeError:
-                q_phases = ["S3_Plan"]
-            primary_phase = q_phases[0] if q_phases else "S3_Plan"
-            pa = phase_agg.setdefault(primary_phase, {"wrong": 0, "attempts": 0})
-            pa["wrong"] += w
-            pa["attempts"] += attempts
-
-        ua = user_agg.setdefault(
-            h.user_id,
-            {"correct": 0, "wrong": 0, "attempts": 0, "worst_subject": {}, "top_missed_id": None},
+        recent_submissions.append(
+            {
+                "submission_id": sub.id,
+                "user_id": sub.user_id,
+                "display_name": u.display_name if u else sub.user_id,
+                "username": u.username if u else "",
+                "quest_date": sub.quest_date,
+                "set_number": sub.set_number,
+                "week": sub.week,
+                "phase": sub.phase,
+                "score": sub.score,
+                "total_questions": sub.total_questions,
+                "xp_earned": sub.xp_earned,
+                "submitted_at": sub.submitted_at.isoformat() if sub.submitted_at else None,
+                "details": enriched_details,
+            }
         )
-        ua["correct"] += c
-        ua["wrong"] += w
-        ua["attempts"] += attempts
-        if q and w > 0:
-            ua["worst_subject"][q.subject] = ua["worst_subject"].get(q.subject, 0) + w
 
-    total_attempts = total_correct + total_wrong
-    cohort_accuracy = round((total_correct / total_attempts) * 100, 1) if total_attempts > 0 else 0.0
+    at_risk_count = 0
+    for uid in member_ids:
+        m = member_map.get(uid)
+        eff_st = get_effective_streak_from_values(m.classroom_streak, m.last_completed_date, today_str) if m else 0
+        if eff_st == 0 and uid not in today_completed_users:
+            at_risk_count += 1
+
+    student_count = len(member_ids)
+    completed_today_count = len(today_completed_users)
+    completion_rate = round((completed_today_count / student_count) * 100, 1) if student_count > 0 else 0.0
 
     subject_breakdown = sorted(
         [
@@ -1066,87 +1604,67 @@ def get_classroom_mistake_analytics(
         reverse=True,
     )
 
-    phase_breakdown = sorted(
-        [
-            {
-                "phase": ph,
-                "wrong_count": vals["wrong"],
-                "attempts": vals["attempts"],
-                "error_rate": round((vals["wrong"] / vals["attempts"]) * 100, 1),
-            }
-            for ph, vals in phase_agg.items()
-            if vals["attempts"] > 0
-        ],
-        key=lambda r: (r["error_rate"], r["wrong_count"]),
-        reverse=True,
-    )
-
     top_missed = []
     for qid, qa in q_agg.items():
         if qa["wrong"] <= 0:
             continue
         q: Question = qa["question"]
-        try:
-            q_phases = json.loads(q.phases) if q.phases else []
-        except json.JSONDecodeError:
-            q_phases = []
         top_missed.append(
             {
                 "question_id": q.id,
                 "subject": q.subject,
-                "phase": q_phases[0] if q_phases else "S3_Plan",
                 "stem": q.stem,
                 "answer": q.answer,
                 "design_tip": q.design_tip or "",
                 "wrong_count": qa["wrong"],
                 "attempts": qa["attempts"],
                 "error_rate": round((qa["wrong"] / qa["attempts"]) * 100, 1),
-                "students_missed_count": len(qa["students_missed"]),
                 "bookmark_count": bookmarks_by_q.get(q.id, 0),
             }
         )
     top_missed.sort(key=lambda r: (r["wrong_count"], r["error_rate"], r["bookmark_count"]), reverse=True)
 
-    roster = []
-    active_today = 0
-    for st in students:
-        if st.last_completed_date == today_str:
-            active_today += 1
-        ua = user_agg.get(st.id, {"correct": 0, "wrong": 0, "attempts": 0, "worst_subject": {}})
-        acc = round((ua["correct"] / ua["attempts"]) * 100, 1) if ua["attempts"] > 0 else 0.0
-        weakest = (
-            max(ua["worst_subject"].items(), key=lambda kv: kv[1])[0]
-            if ua["worst_subject"]
-            else "None yet"
-        )
-        proj = proj_map.get(st.active_project_id) if st.active_project_id else None
-        roster.append(
+    today_questions_breakdown = []
+    for qid in today_q_ids:
+        q = q_map.get(qid)
+        if not q:
+            continue
+        st = today_q_stats[qid]
+        att = st["attempts"]
+        w = st["wrong"]
+        today_questions_breakdown.append(
             {
-                "user_id": st.id,
-                "display_name": st.display_name,
-                "username": st.username,
-                "xp": int(st.xp or 0),
-                "streak_count": get_effective_streak(st, today_str),
-                "completed_today": st.last_completed_date == today_str,
-                "attempts": ua["attempts"],
-                "accuracy": acc,
-                "typology_primary": proj.typology_primary if proj else "—",
-                "weakest_subject": weakest,
+                "question_id": q.id,
+                "subject": q.subject,
+                "stem": q.stem,
+                "answer": q.answer,
+                "design_tip": q.design_tip or "",
+                "option_counts": today_opt_counts[qid],
+                "attempts": att,
+                "wrong_count": w,
+                "error_rate": round((w / att) * 100, 1) if att > 0 else 0.0,
             }
         )
-    roster.sort(key=lambda r: (r["streak_count"], r["xp"]), reverse=True)
 
     return {
         "classroom": _serialize_classroom_summary(db, classroom),
         "summary": {
-            "student_count": len(students),
-            "active_today_count": active_today,
-            "total_attempts": total_attempts,
-            "cohort_accuracy": cohort_accuracy,
-            "top_weak_subject": subject_breakdown[0]["subject"] if subject_breakdown else None,
+            "student_count": student_count,
+            "completed_today_count": completed_today_count,
+            "completion_rate": completion_rate,
+            "at_risk_count": at_risk_count,
+            "top_bookmarked": top_bookmarked,
+        },
+        "today_quest": {
+            "daily_quest_id": daily_quest.id,
+            "quest_date": daily_quest.quest_date,
+            "set_number": daily_quest.set_number,
+            "week": daily_quest.week,
+            "phase": daily_quest.phase,
+            "submissions_count": today_sub_count,
+            "questions": today_questions_breakdown,
         },
         "subject_breakdown": subject_breakdown,
-        "phase_breakdown": phase_breakdown,
         "top_missed_questions": top_missed[:10],
-        "student_roster": roster,
+        "recent_submissions": recent_submissions[:50],
     }
