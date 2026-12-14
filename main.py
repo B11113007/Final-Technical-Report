@@ -156,6 +156,12 @@ def _serialize_project(project: Project) -> ProjectOut:
     )
 
 
+def _get_user_classroom_xp_sum(db: Session, user_id: str) -> int:
+    """Sum isolated classroom XP earned across all classrooms this user joined."""
+    rows = db.query(ClassroomMember).filter(ClassroomMember.user_id == user_id).all()
+    return sum(int(m.classroom_xp or 0) for m in rows)
+
+
 def _serialize_user_me(db: Session, user: User) -> dict:
     """Build authenticated user profile payload from personal cloud database state."""
     today_str = get_taipei_today_str()
@@ -180,13 +186,16 @@ def _serialize_user_me(db: Session, user: User) -> dict:
         r.question_id
         for r in saved_query.order_by(SavedQuestion.created_at.desc()).all()
     ]
+    personal_xp = int(user.xp or 0)
+    account_total_xp = personal_xp + _get_user_classroom_xp_sum(db, user.id)
     return {
         "user": {
             "id": user.id,
             "username": user.username,
             "display_name": user.display_name,
             "role": user.role,
-            "xp": int(user.xp or 0),
+            "xp": personal_xp,
+            "total_xp": account_total_xp,
             "streak_count": get_effective_streak(user, today_str),
             "last_completed_date": user.last_completed_date,
             "completed_today": user.last_completed_date == today_str,
@@ -532,6 +541,101 @@ def delete_question_bookmark(
         "classroom_id": classroom_id,
         "project_id": project_id,
     }
+
+
+@app.get("/api/saved-questions/folders")
+def list_saved_question_folders(
+    user: User = Depends(require_user),
+    db: Session = Depends(get_db),
+):
+    """Return all saved questions grouped as Classroom and Extra Practice project folders."""
+    saved_rows = (
+        db.query(SavedQuestion)
+        .filter(SavedQuestion.user_id == user.id)
+        .order_by(SavedQuestion.created_at.desc())
+        .all()
+    )
+    q_ids = list({row.question_id for row in saved_rows})
+    q_map = (
+        {q.id: q for q in db.query(Question).filter(Question.id.in_(q_ids)).all()}
+        if q_ids
+        else {}
+    )
+
+    member_cls_ids = [
+        m.classroom_id
+        for m in db.query(ClassroomMember).filter(ClassroomMember.user_id == user.id).all()
+    ]
+    joined_classrooms = (
+        db.query(Classroom)
+        .filter(Classroom.id.in_(member_cls_ids))
+        .order_by(Classroom.created_at.desc())
+        .all()
+        if member_cls_ids
+        else []
+    )
+    personal_projects = _list_personal_projects(db, user)
+
+    cls_items_map: dict[str, list[dict]] = {c.id: [] for c in joined_classrooms}
+    proj_items_map: dict[str, list[dict]] = {p.id: [] for p in personal_projects}
+    general_items: list[dict] = []
+
+    for row in saved_rows:
+        q = q_map.get(row.question_id)
+        if not q:
+            continue
+        serialized = _serialize_question(q, q.slot_role or "Saved_Review")
+        serialized["saved_at"] = row.created_at.isoformat() if row.created_at else None
+        serialized["classroom_id"] = row.classroom_id
+        serialized["project_id"] = row.project_id
+
+        if row.classroom_id and row.classroom_id in cls_items_map:
+            cls_items_map[row.classroom_id].append(serialized)
+        elif not row.classroom_id and row.project_id and row.project_id in proj_items_map:
+            proj_items_map[row.project_id].append(serialized)
+        else:
+            general_items.append(serialized)
+
+    folders = []
+    for c in joined_classrooms:
+        folders.append(
+            {
+                "folder_id": f"cls:{c.id}",
+                "kind": "classroom",
+                "classroom_id": c.id,
+                "project_id": None,
+                "name": c.name,
+                "subtitle": c.join_code,
+                "items": cls_items_map[c.id],
+            }
+        )
+    for p in personal_projects:
+        folders.append(
+            {
+                "folder_id": f"proj:{p.id}",
+                "kind": "project",
+                "classroom_id": None,
+                "project_id": p.id,
+                "name": p.title,
+                "subtitle": f"{p.typology_primary} · {p.structural_material}",
+                "items": proj_items_map[p.id],
+            }
+        )
+    if general_items:
+        folders.append(
+            {
+                "folder_id": "general",
+                "kind": "general",
+                "classroom_id": None,
+                "project_id": None,
+                "name": "General Saved",
+                "subtitle": "Other Practice",
+                "items": general_items,
+            }
+        )
+
+    total_count = sum(len(f["items"]) for f in folders)
+    return {"total_count": total_count, "folders": folders}
 
 
 # =============================================================================
@@ -927,6 +1031,12 @@ def submit_quest(
     if effective_user_id or user is not None or proj_obj is not None:
         db.commit()
 
+    account_total_xp = (
+        int(user.xp or 0) + _get_user_classroom_xp_sum(db, user.id)
+        if user is not None
+        else total_xp
+    )
+
     return {
         "status": "success",
         "quest_id": payload.quest_id,
@@ -935,6 +1045,7 @@ def submit_quest(
         "correct_count": correct_count,
         "xp_earned": xp_earned,
         "total_xp": total_xp,
+        "account_total_xp": account_total_xp,
         "streak_count": streak_count,
         "streak_incremented": streak_incremented,
         "project_xp": project_xp,
@@ -1187,6 +1298,8 @@ def list_my_classrooms(
     db: Session = Depends(get_db),
 ):
     """List classrooms owned by this teacher or joined by this student."""
+    today_str = get_taipei_today_str()
+    member_map: dict[str, ClassroomMember] = {}
     if user.role == "teacher":
         rows = (
             db.query(Classroom)
@@ -1195,10 +1308,9 @@ def list_my_classrooms(
             .all()
         )
     else:
-        member_cls_ids = [
-            m.classroom_id
-            for m in db.query(ClassroomMember).filter(ClassroomMember.user_id == user.id).all()
-        ]
+        memberships = db.query(ClassroomMember).filter(ClassroomMember.user_id == user.id).all()
+        member_map = {m.classroom_id: m for m in memberships}
+        member_cls_ids = list(member_map.keys())
         rows = (
             db.query(Classroom)
             .filter(Classroom.id.in_(member_cls_ids))
@@ -1207,7 +1319,19 @@ def list_my_classrooms(
             if member_cls_ids
             else []
         )
-    return {"classrooms": [_serialize_classroom_summary(db, c) for c in rows]}
+    summaries = []
+    for c in rows:
+        item = _serialize_classroom_summary(db, c)
+        if user.role != "teacher":
+            m = member_map.get(c.id)
+            item["my_classroom_xp"] = int(m.classroom_xp or 0) if m else 0
+            item["my_classroom_streak"] = (
+                get_effective_streak_from_values(m.classroom_streak, m.last_completed_date, today_str)
+                if m
+                else 0
+            )
+        summaries.append(item)
+    return {"classrooms": summaries}
 
 
 @app.delete("/api/classrooms/{classroom_id}")
@@ -1506,6 +1630,8 @@ def submit_classroom_daily_quest(
 
     db.commit()
 
+    account_total_xp = int(user.xp or 0) + _get_user_classroom_xp_sum(db, user.id)
+
     return {
         "status": "success",
         "submission_id": sub.id,
@@ -1515,6 +1641,7 @@ def submit_classroom_daily_quest(
         "xp_earned": xp_earned,
         "classroom_xp": member.classroom_xp,
         "classroom_streak": member.classroom_streak,
+        "account_total_xp": account_total_xp,
         "streak_incremented": streak_inc,
         "details": details,
     }

@@ -173,8 +173,11 @@
       const [apiError, setApiError] = useState("");
       const [typologyCatalog, setTypologyCatalog] = useState(FALLBACK_TYPOLOGIES);
 
-      // --- PERSONAL SAVED QUESTIONS (Strictly Isolated) ---
+      // --- SAVED QUESTIONS & FOLDER STATE ---
       const [savedQuestions, setSavedQuestions] = useState([]);
+      const [savedFolders, setSavedFolders] = useState([]);
+      const [totalSavedCount, setTotalSavedCount] = useState(0);
+      const [selectedSavedFolderId, setSelectedSavedFolderId] = useState("ALL");
       const [revealedSavedIds, setRevealedSavedIds] = useState({});
 
       // --- PERSONAL STUDENT PROJECTS & EXTRA CLASS PRACTICE STATE ---
@@ -209,6 +212,7 @@
       const [selectedOption, setSelectedOption] = useState(null);
       const [hasChecked, setHasChecked] = useState(false);
       const [xp, setXp] = useState(0);
+      const [accountTotalXp, setAccountTotalXp] = useState(0);
       const [streakCount, setStreakCount] = useState(0);
       const [streakIncrementedToday, setStreakIncrementedToday] = useState(false);
       const [xpPop, setXpPop] = useState(false);
@@ -269,6 +273,18 @@
         } catch (err) {
           return false;
         }
+      }, []);
+
+      const refreshSavedFolders = useCallback(async () => {
+        try {
+          const res = await apiFetch("/api/saved-questions/folders");
+          if (!res.ok) return;
+          const data = await res.json();
+          if (Array.isArray(data.folders)) {
+            setSavedFolders(data.folders);
+            setTotalSavedCount(Number(data.total_count) || 0);
+          }
+        } catch (e) {}
       }, []);
 
       const refreshPersonalSaved = useCallback(async (projectId = "") => {
@@ -407,6 +423,7 @@
           const u = payload.user;
           setCurrentUser(u);
           setXp(Number(u.xp) || 0);
+          setAccountTotalXp(Number(u.total_xp ?? u.xp) || 0);
           setStreakCount(Number(u.streak_count) || 0);
           setStreakIncrementedToday(false);
 
@@ -421,9 +438,10 @@
           } else {
             refreshPersonalSaved("");
           }
+          refreshSavedFolders();
           refreshClassrooms();
         },
-        [applyProjectToProfile, refreshPersonalSaved, refreshClassrooms]
+        [applyProjectToProfile, refreshPersonalSaved, refreshSavedFolders, refreshClassrooms]
       );
 
       const bootstrapSession = useCallback(async () => {
@@ -540,6 +558,10 @@
         setPersonalProjects([]);
         setIsCreatingExtraProject(false);
         setEditClassProj(null);
+        setAccountTotalXp(0);
+        setSavedFolders([]);
+        setTotalSavedCount(0);
+        setSelectedSavedFolderId("ALL");
         setSavedQuestions([]);
         setClassroomSavedQuestions([]);
         setClassrooms([]);
@@ -607,17 +629,19 @@
               )
             );
           }
+          refreshSavedFolders();
         } catch (err) {
           handleBackendFailure("sync bookmark to cloud", err);
         }
       };
 
-      const removeSavedQuestion = async (qid, classroomId = null) => {
+      const removeSavedQuestion = async (qid, classroomId = null, projectId = null) => {
         const isCls = Boolean(classroomId);
+        const effectiveProjId = projectId || profile.id;
         const querySuffix = isCls
           ? `?classroom_id=${encodeURIComponent(classroomId)}`
-          : profile.id
-          ? `?project_id=${encodeURIComponent(profile.id)}`
+          : effectiveProjId
+          ? `?project_id=${encodeURIComponent(effectiveProjId)}`
           : "";
         try {
           const res = await apiFetch(`/api/saved-questions/${encodeURIComponent(qid)}${querySuffix}`, {
@@ -626,9 +650,10 @@
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           if (isCls) {
             setClassroomSavedQuestions((prev) => prev.filter((item) => item.id !== qid));
-          } else {
+          } else if (!projectId || projectId === profile.id) {
             setSavedQuestions((prev) => prev.filter((item) => item.id !== qid));
           }
+          refreshSavedFolders();
         } catch (err) {
           handleBackendFailure("remove cloud bookmark", err);
         }
@@ -785,6 +810,7 @@
           setRenamingProjectId("");
           setRenameTitleInput("");
           await refreshPersonalProjects();
+          refreshSavedFolders();
         } catch (err) {
           handleBackendFailure("rename extra practice project", err);
         }
@@ -813,6 +839,7 @@
             setSavedQuestions([]);
             setProfile((prev) => ({ ...prev, id: "", project_xp: 0, project_streak: 0, completed_today: false }));
           }
+          refreshSavedFolders();
           if (profile.id === proj.id) {
             setQuestQuestions([]);
             setAnswersLog([]);
@@ -874,6 +901,7 @@
           applyProjectToProfile(savedProj);
           refreshPersonalProjects();
           refreshPersonalSaved(savedProj.id);
+          refreshSavedFolders();
 
           const questRes = await apiFetch("/api/quest/assemble", {
             method: "POST",
@@ -911,6 +939,7 @@
         setHasChecked(true);
         if (isCorrect) {
           setXp((prev) => prev + 20);
+          setAccountTotalXp((prev) => prev + 20);
           setXpPop(true);
           setTimeout(() => setXpPop(false), 900);
         }
@@ -955,6 +984,7 @@
           if (!submitRes.ok) throw new Error(`HTTP ${submitRes.status}`);
           const submitData = await submitRes.json();
           if (typeof submitData.total_xp === "number") setXp(submitData.total_xp);
+          if (typeof submitData.account_total_xp === "number") setAccountTotalXp(submitData.account_total_xp);
           if (typeof submitData.streak_count === "number") setStreakCount(submitData.streak_count);
           setProfile((prev) => ({
             ...prev,
@@ -1022,9 +1052,13 @@
             setClassroomError(data.detail || `Submit failed (HTTP ${res.status})`);
             return;
           }
+          if (typeof data.account_total_xp === "number") {
+            setAccountTotalXp(data.account_total_xp);
+          }
           setClassroomNotice(
             `Submitted! Scored ${data.score}/${data.total_questions} (+${data.xp_earned} Class XP). Class Streak: ${data.classroom_streak}d!`
           );
+          await refreshClassrooms(selectedClassroomId);
           await loadClassroomDetail(selectedClassroomId, currentUser?.role);
         } catch (err) {
           setClassroomError("Network error while submitting classroom quest.");
@@ -1055,6 +1089,7 @@
           setClassroomNotice(`Joined "${data.classroom?.name}"!`);
           setClassroomSubTab("quest");
           await refreshClassrooms(data.classroom?.id);
+          refreshSavedFolders();
           if (data.classroom?.id) {
             loadClassroomDetail(data.classroom.id, currentUser?.role);
           }
@@ -1073,6 +1108,7 @@
           if (!res.ok) throw new Error(`HTTP ${res.status}`);
           setClassroomNotice("Left classroom.");
           await refreshClassrooms();
+          refreshSavedFolders();
         } catch (err) {
           setClassroomError("Failed to leave classroom.");
         }
@@ -1527,27 +1563,39 @@
                     }`}
                   >
                     <span>🗂</span>
-                    <span>All Projects Hub</span>
+                    <span>Projects</span>
                   </button>
 
-                  <div className="pt-2 mt-2 border-t border-slate-800 space-y-1">
-                    <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-emerald-400">
-                      Classroom (Current Course)
-                    </div>
-                    <button
-                      onClick={() => navigateFromDrawer("classroom")}
-                      className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between font-semibold transition text-left ${
-                        screen === "classroom"
-                          ? "bg-emerald-500/20 text-emerald-200 border border-emerald-500/40"
-                          : "text-emerald-300 hover:bg-slate-800/70"
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5 truncate">
-                        <span>🏫</span>
-                        <span className="truncate">{classroomQuestData?.classroom?.name || classrooms[0]?.name || "Classroom"}</span>
-                      </span>
-                    </button>
-                  </div>
+                  <button
+                    onClick={() => navigateFromDrawer("classroom")}
+                    className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between font-semibold transition text-left ${
+                      screen === "classroom"
+                        ? "bg-emerald-500/20 text-emerald-200 border border-emerald-500/40"
+                        : "text-emerald-300 hover:bg-slate-800/70"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5 truncate">
+                      <span>🏫</span>
+                      <span className="truncate">{classroomQuestData?.classroom?.name || classrooms[0]?.name || "Classroom"}</span>
+                    </span>
+                  </button>
+
+                  <button
+                    onClick={() => { refreshSavedFolders(); navigateFromDrawer("saved"); }}
+                    className={`w-full px-3 py-2.5 rounded-xl flex items-center justify-between font-semibold transition text-left ${
+                      screen === "saved"
+                        ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                        : "text-amber-300 hover:bg-slate-800/70"
+                    }`}
+                  >
+                    <span className="flex items-center gap-2.5">
+                      <span>★</span>
+                      <span>Saved Folders</span>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/30 text-[11px] font-mono">
+                      {totalSavedCount}
+                    </span>
+                  </button>
 
                   <div className="pt-2 mt-2 border-t border-slate-800 space-y-1">
                     <div className="px-3 py-1 text-[10px] font-bold uppercase tracking-wider text-indigo-400 flex items-center justify-between">
@@ -1564,67 +1612,26 @@
                       <button
                         key={p.id}
                         type="button"
-                        onClick={() => { setSidebarOpen(false); handleSwitchPersonalProject(p, "confirm"); }}
+                        onClick={() => { setSidebarOpen(false); handleSwitchPersonalProject(p, "quest"); }}
                         className={`w-full px-3 py-2 rounded-xl flex items-center justify-between gap-2 transition text-left ${
-                          profile.id === p.id && screen !== "classroom" && screen !== "projects"
+                          profile.id === p.id && screen !== "classroom" && screen !== "projects" && screen !== "saved"
                             ? "bg-indigo-600/20 text-indigo-200 border border-indigo-500/40"
                             : "text-slate-300 hover:bg-slate-800/70"
                         }`}
                       >
                         <span className="truncate font-medium">📐 {p.title}</span>
                         <span className="text-[10px] font-mono text-slate-400 shrink-0">
-                          W{p.effective_week}·D{p.day_in_week || computeDayInWeek(p.start_date)}
+                          🔥 {p.project_streak || 0}d
                         </span>
                       </button>
                     ))}
-                  </div>
-
-                  <div className="pt-2 mt-2 border-t border-slate-800 space-y-1">
-                    {[
-                      { id: "onboarding", label: "Setup / PDF", icon: "📄" },
-                      { id: "confirm", label: "Practice Profile", icon: "⚙️" },
-                      { id: "quest", label: "Practice Quest", icon: "⚡" },
-                      { id: "summary", label: "Checklist", icon: "✅" }
-                    ].map((item) => (
-                      <button
-                        key={item.id}
-                        onClick={() => navigateFromDrawer(item.id)}
-                        className={`w-full px-3 py-2 rounded-xl flex items-center gap-2.5 font-medium transition text-left ${
-                          screen === item.id
-                            ? "bg-indigo-600/20 text-indigo-200 border border-indigo-500/40"
-                            : "text-slate-300 hover:bg-slate-800/70 hover:text-white"
-                        }`}
-                      >
-                        <span>{item.icon}</span>
-                        <span>{item.label}</span>
-                      </button>
-                    ))}
-
-                    <button
-                      onClick={() => navigateFromDrawer("saved")}
-                      className={`w-full px-3 py-2 rounded-xl flex items-center justify-between font-semibold transition text-left ${
-                        screen === "saved"
-                          ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
-                          : "text-amber-300 hover:bg-slate-800/70"
-                      }`}
-                    >
-                      <span className="flex items-center gap-2.5">
-                        <span>★</span>
-                        <span>Practice Saved</span>
-                      </span>
-                      <span className="px-2 py-0.5 rounded-full bg-amber-500/20 border border-amber-500/30 text-[11px] font-mono">
-                        {savedQuestions.length}
-                      </span>
-                    </button>
                   </div>
                 </nav>
               </div>
 
               <div className="p-4 border-t border-slate-800 text-[11px] text-slate-400 space-y-1">
-                <div className="font-medium text-slate-300 truncate">{profile.id ? profile.title : "New Extra Practice"}</div>
-                <div>
-                  Extra Practice · {profile.typology_primary} · W{displayWeek}/{profile.total_weeks} · D{dayInWeek}
-                </div>
+                <div className="font-medium text-slate-300 truncate">{currentUser.display_name}</div>
+                <div>⚡ {accountTotalXp} Total Account XP</div>
               </div>
             </aside>
           )}
@@ -1655,39 +1662,12 @@
 
               <div className="flex flex-wrap items-center gap-2 text-xs">
                 {!isTeacher && (
-                  screen === "classroom" && classroomQuestData ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setScreen("projects")}
-                        className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-emerald-500/40 hover:border-emerald-400 font-semibold text-emerald-300 transition whitespace-nowrap max-w-[230px] truncate"
-                      >
-                        🏫 {classroomQuestData.classroom.name} · W{classroomQuestData.week}/{classroomQuestData.project.total_weeks} · D{classroomQuestData.project.day_in_week || computeDayInWeek(classroomQuestData.project.start_date)}
-                      </button>
-                      <span title="Independent Classroom Streak" className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 font-bold text-amber-400">
-                        🔥 {classroomQuestData.classroom_streak}d
-                      </span>
-                      <span title="Independent Classroom XP" className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 font-bold text-emerald-400">
-                        ⚡ {classroomQuestData.classroom_xp} XP
-                      </span>
-                    </>
-                  ) : (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => setScreen("projects")}
-                        className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 hover:border-indigo-500/60 font-semibold text-indigo-300 transition whitespace-nowrap max-w-[230px] truncate"
-                      >
-                        📐 {profile.id ? profile.title : "New Extra Practice"} · W{displayWeek}/{profile.total_weeks} · D{dayInWeek}
-                      </button>
-                      <span title="Project Streak (Independent)" className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 font-bold text-amber-400">
-                        🔥 {profile.id ? (profile.project_streak || 0) : 0}d
-                      </span>
-                      <span title="Project XP (Independent)" className="px-2.5 py-1.5 rounded-xl bg-slate-950 border border-slate-800 font-bold text-emerald-400">
-                        ⚡ {profile.id ? (profile.project_xp || 0) : 0} XP
-                      </span>
-                    </>
-                  )
+                  <span
+                    title="Total Cumulative Account XP across all Classrooms & Extra Class Practice projects"
+                    className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 font-bold text-emerald-400"
+                  >
+                    ⚡ {accountTotalXp} XP
+                  </span>
                 )}
 
                 <div className="px-3 py-1.5 rounded-xl bg-slate-950 border border-slate-800 flex items-center gap-2">
@@ -1711,67 +1691,25 @@
               <div className="max-w-5xl mx-auto px-4 py-2 flex items-center justify-between overflow-x-auto gap-2">
                 {!isTeacher ? (
                   <div className="flex items-center gap-1.5 text-xs">
-                    <button
-                      onClick={() => setScreen("projects")}
-                      className={`px-3 py-1 rounded-md transition font-semibold whitespace-nowrap ${
-                        screen === "projects" ? "bg-slate-800 text-white" : "text-slate-300 hover:text-white"
-                      }`}
-                    >
-                      🗂 Projects
-                    </button>
-                    <button
-                      onClick={() => setScreen("classroom")}
-                      className={`px-3 py-1 rounded-md transition font-semibold whitespace-nowrap ${
-                        screen === "classroom"
-                          ? "bg-emerald-600/25 text-emerald-200 border border-emerald-500/40"
-                          : "text-emerald-300 hover:text-emerald-200"
-                      }`}
-                    >
-                      🏫 Classroom
-                    </button>
-
-                    <div className="h-4 w-px bg-slate-800 mx-0.5 shrink-0" />
-
-                    <select
-                      aria-label="Extra Class Practice Project Switcher"
-                      value={isCreatingExtraProject ? "__NEW__" : (profile.id || "")}
-                      onChange={(e) => {
-                        const val = e.target.value;
-                        if (val === "__NEW__") {
-                          startNewExtraProject("onboarding");
-                        } else {
-                          const target = personalProjects.find((p) => p.id === val);
-                          if (target) handleSwitchPersonalProject(target, "confirm");
-                        }
-                      }}
-                      className="bg-slate-900 border border-slate-700 rounded-md px-2 py-1 text-xs text-indigo-200 font-medium max-w-[175px]"
-                    >
-                      {personalProjects.map((p) => (
-                        <option key={p.id} value={p.id}>
-                          ⚡ {p.title}
-                        </option>
-                      ))}
-                      <option value="__NEW__">+ New Extra Practice...</option>
-                    </select>
-
                     {[
-                      { id: "onboarding", label: "Setup" },
-                      { id: "confirm", label: "Profile" },
-                      { id: "quest", label: "Quest" },
-                      { id: "summary", label: "Checklist" },
-                      { id: "saved", label: `★ Saved (${savedQuestions.length})` }
+                      { id: "projects", label: "🗂 Projects" },
+                      { id: "classroom", label: "🏫 Classroom" },
+                      { id: "saved", label: `★ Saved (${totalSavedCount})` }
                     ].map((tab) => (
                       <button
                         key={tab.id}
                         onClick={() => {
-                          if (tab.id === "quest" && questQuestions.length === 0) {
-                            confirmAndStartQuest();
-                          } else {
-                            setScreen(tab.id);
-                          }
+                          if (tab.id === "saved") refreshSavedFolders();
+                          setScreen(tab.id);
                         }}
-                        className={`px-2.5 py-1 rounded-md transition font-medium whitespace-nowrap ${
-                          screen === tab.id ? "bg-indigo-600/25 text-indigo-200 border border-indigo-500/40" : "text-slate-400 hover:text-slate-200"
+                        className={`px-3 py-1 rounded-md transition font-semibold whitespace-nowrap ${
+                          screen === tab.id
+                            ? tab.id === "classroom"
+                              ? "bg-emerald-600/25 text-emerald-200 border border-emerald-500/40"
+                              : tab.id === "saved"
+                              ? "bg-amber-500/20 text-amber-200 border border-amber-500/40"
+                              : "bg-slate-800 text-white"
+                            : "text-slate-300 hover:text-white"
                         }`}
                       >
                         {tab.label}
@@ -1830,7 +1768,7 @@
                     </span>
                     <h1 className="text-2xl font-bold text-white mt-1">🗂 My Studio Projects</h1>
                     <p className="text-xs text-slate-400 mt-1">
-                      Connect directly to your assigned <strong>Classroom</strong>, or create custom <strong>Extra Class Practice</strong> projects — each with its own Day counter, Streak, and Saved bank.
+                      Connect directly to your assigned <strong>Classroom</strong>, or practice custom <strong>Extra Class Practice</strong> projects — each with its own Day counter &amp; Streak.
                     </p>
                   </div>
 
@@ -1871,16 +1809,21 @@
                                   Assigned Brief: <strong>{cls.project?.title}</strong> ({cls.project?.typology_primary} · {cls.project?.structural_material})
                                 </div>
                               </div>
-                              <button
-                                onClick={() => {
-                                  setSelectedClassroomId(cls.id);
-                                  setClassroomSubTab("quest");
-                                  setScreen("classroom");
-                                }}
-                                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow"
-                              >
-                                Open Classroom →
-                              </button>
+                              <div className="flex items-center gap-2.5">
+                                <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 font-bold text-amber-400 text-xs">
+                                  🔥 {cls.my_classroom_streak || 0}d
+                                </span>
+                                <button
+                                  onClick={() => {
+                                    setSelectedClassroomId(cls.id);
+                                    setClassroomSubTab("quest");
+                                    setScreen("classroom");
+                                  }}
+                                  className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shadow"
+                                >
+                                  Open Classroom →
+                                </button>
+                              </div>
                             </div>
                           );
                         })}
@@ -1912,7 +1855,7 @@
                           ⚡ Extra Class Practice ({personalProjects.length})
                         </div>
                         <p className="text-[11px] text-slate-400 mt-0.5">
-                          Custom self-study projects — name your own topic and track independent Day progress, Streaks &amp; XP.
+                          Custom self-study projects — name your own topic and track independent Day progress &amp; Streak.
                         </p>
                       </div>
                       <button
@@ -1997,11 +1940,8 @@
                                 </div>
 
                                 <div className="flex items-center gap-2 text-xs">
-                                  <span className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 font-bold text-amber-400">
+                                  <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-800 font-bold text-amber-400">
                                     🔥 {proj.project_streak || 0}d
-                                  </span>
-                                  <span className="px-2 py-1 rounded-lg bg-slate-900 border border-slate-800 font-bold text-emerald-400">
-                                    ⚡ {proj.project_xp || 0} XP
                                   </span>
                                 </div>
                               </div>
@@ -2330,9 +2270,14 @@
                   </div>
 
                   <div className="flex items-center justify-between">
-                    <button onClick={() => setScreen("onboarding")} className="text-xs text-slate-400 hover:text-white">
-                      ← Back to Upload
-                    </button>
+                    <div className="flex items-center gap-4 text-xs">
+                      <button onClick={() => setScreen("projects")} className="text-slate-300 hover:text-white font-semibold">
+                        ← All Projects
+                      </button>
+                      <button onClick={() => setScreen("onboarding")} className="text-slate-400 hover:text-white">
+                        ← Back to Upload
+                      </button>
+                    </div>
                     <button
                       onClick={confirmAndStartQuest}
                       disabled={isSaving}
@@ -2349,19 +2294,34 @@
                 !currentQuestion ? (
                   <div className="bg-slate-900 border border-slate-800 rounded-2xl p-8 text-center space-y-4">
                     <p className="text-sm text-slate-300">No active extra practice quest loaded yet. Confirm your project profile to start.</p>
-                    <button
-                      onClick={() => setScreen("confirm")}
-                      className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
-                    >
-                      Go to Practice Profile →
-                    </button>
+                    <div className="flex justify-center gap-3">
+                      <button
+                        onClick={() => setScreen("projects")}
+                        className="px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
+                      >
+                        ← Back to Projects
+                      </button>
+                      <button
+                        onClick={() => setScreen("confirm")}
+                        className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold"
+                      >
+                        Go to Practice Profile →
+                      </button>
+                    </div>
                   </div>
                 ) : (
                   <div className="space-y-5">
                     <div className="flex items-center justify-between gap-4 bg-slate-900 border border-slate-800 p-3.5 rounded-2xl">
                       <div className="flex-1">
-                        <div className="flex items-center justify-between text-xs mb-1.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2 text-xs mb-1.5">
                           <span className="font-semibold text-slate-300">
+                            <button
+                              type="button"
+                              onClick={() => setScreen("projects")}
+                              className="text-slate-400 hover:text-white mr-2"
+                            >
+                              ← Projects
+                            </button>
                             <span className="px-1.5 py-0.5 rounded bg-indigo-500/20 text-indigo-300 text-[10px] mr-1.5">EXTRA PRACTICE</span>
                             <button
                               type="button"
@@ -2386,8 +2346,8 @@
                           <div className="text-[10px] text-slate-500">Project</div>
                         </div>
                         <div className="text-center relative">
-                          <div className="text-xs font-bold text-emerald-400">⚡ {profile.project_xp || 0} XP</div>
-                          <div className="text-[10px] text-slate-500">Project</div>
+                          <div className="text-xs font-bold text-emerald-400">⚡ {accountTotalXp} XP</div>
+                          <div className="text-[10px] text-slate-500">Total</div>
                           {xpPop && (
                             <span className="absolute -top-4 right-0 text-xs font-bold text-emerald-300 animate-bounce">
                               +20 XP!
@@ -2550,115 +2510,202 @@
                   </div>
 
                   <div className="flex flex-wrap items-center justify-between gap-3 pt-2">
-                    <button
-                      onClick={() => setScreen("classroom")}
-                      className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-semibold"
-                    >
-                      🏫 Go to Assigned Classroom →
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        onClick={() => setScreen("projects")}
+                        className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 text-xs font-semibold"
+                      >
+                        ← All Projects
+                      </button>
+                      <button
+                        onClick={() => setScreen("classroom")}
+                        className="px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-emerald-500/40 text-emerald-300 text-xs font-semibold"
+                      >
+                        🏫 Go to Classroom →
+                      </button>
+                    </div>
                     <button
                       onClick={confirmAndStartQuest}
                       className="px-5 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow"
                     >
-                      Practice Another Personal Set →
+                      Practice Another Set →
                     </button>
                   </div>
                 </div>
               )}
 
-              {/* SCREEN 5: PERSONAL SAVED QUESTIONS */}
+              {/* SCREEN 5: UNIFIED SAVED QUESTIONS ORGANIZED BY PROJECT FOLDERS */}
               {screen === "saved" && (
                 <div className="space-y-6">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
                       <span className="text-xs font-semibold uppercase tracking-wider text-amber-400">
-                        Project Saved Bank · {profile.title} (Isolated from Classroom)
+                        Project-Organized Review Folders (Classroom &amp; Extra Practice)
                       </span>
                       <h1 className="text-2xl font-bold text-white mt-1">
-                        ★ Practice Saved Questions ({savedQuestions.length})
+                        ★ Saved Questions ({totalSavedCount})
                       </h1>
                     </div>
                     <button
-                      onClick={() => navigateFromDrawer("quest")}
-                      className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold shadow"
+                      onClick={() => setScreen("projects")}
+                      className="px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-semibold"
                     >
-                      Back to Practice Quest →
+                      ← Back to Projects
                     </button>
                   </div>
 
-                  {savedQuestions.length === 0 ? (
+                  {/* Folder Tabs */}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setSelectedSavedFolderId("ALL")}
+                      className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition ${
+                        selectedSavedFolderId === "ALL"
+                          ? "bg-amber-500/20 border-amber-500/50 text-amber-200"
+                          : "bg-slate-900 border-slate-800 text-slate-400 hover:text-white"
+                      }`}
+                    >
+                      📁 All Folders ({totalSavedCount})
+                    </button>
+                    {savedFolders.map((folder) => {
+                      const active = selectedSavedFolderId === folder.folder_id;
+                      return (
+                        <button
+                          key={folder.folder_id}
+                          type="button"
+                          onClick={() => setSelectedSavedFolderId(folder.folder_id)}
+                          className={`px-3 py-1.5 rounded-xl border text-xs font-semibold transition flex items-center gap-1.5 ${
+                            active
+                              ? folder.kind === "classroom"
+                                ? "bg-emerald-500/20 border-emerald-500/50 text-emerald-200"
+                                : "bg-indigo-500/20 border-indigo-500/50 text-indigo-200"
+                              : "bg-slate-900 border-slate-800 text-slate-300 hover:border-slate-700"
+                          }`}
+                        >
+                          <span>{folder.kind === "classroom" ? "📁 🏫" : "📁 📐"}</span>
+                          <span className="max-w-[160px] truncate">{folder.name}</span>
+                          <span className="px-1.5 py-0.5 rounded bg-slate-950 text-[10px] font-mono">
+                            {folder.items.length}
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  {totalSavedCount === 0 ? (
                     <div className="bg-slate-900 border border-slate-800 rounded-2xl p-10 text-center space-y-3">
-                      <div className="text-2xl">☆</div>
-                      <h2 className="text-base font-semibold text-white">No personal saved questions yet</h2>
+                      <div className="text-2xl">📁</div>
+                      <h2 className="text-base font-semibold text-white">No saved questions in any folder yet</h2>
                       <p className="text-xs text-slate-400 max-w-md mx-auto">
-                        Bookmark questions during your Personal Quest to keep your own private study list.
+                        Bookmark questions during Classroom quests or Extra Class Practice — they will automatically be sorted into each project’s folder here.
                       </p>
                     </div>
                   ) : (
-                    <div className="space-y-4">
-                      {savedQuestions.map((item) => {
-                        const revealed = !!revealedSavedIds[item.id];
-                        const opts = getOptionList(item);
-                        const tipText = item.design_tip || item.tip || "";
-                        return (
-                          <div key={item.id} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow">
-                            <div className="flex items-start justify-between gap-3">
-                              <div className="space-y-1 flex-1">
-                                <span className="inline-block text-[10px] px-2 py-0.5 rounded-full bg-amber-500/20 text-amber-300 border border-amber-500/30 font-semibold">
-                                  ★ Personal · {item.id}
-                                </span>
-                                <h3 className="text-sm sm:text-base font-semibold text-white leading-relaxed pt-1">
-                                  {item.stem}
-                                </h3>
+                    <div className="space-y-6">
+                      {savedFolders
+                        .filter((f) => selectedSavedFolderId === "ALL" ? f.items.length > 0 : f.folder_id === selectedSavedFolderId)
+                        .map((folder) => (
+                          <div key={folder.folder_id} className="space-y-3">
+                            <div className={`px-4 py-3 rounded-xl border flex flex-wrap items-center justify-between gap-2 ${
+                              folder.kind === "classroom"
+                                ? "bg-emerald-950/25 border-emerald-500/30"
+                                : "bg-indigo-950/25 border-indigo-500/30"
+                            }`}>
+                              <div className="flex items-center gap-2">
+                                <span>{folder.kind === "classroom" ? "🏫" : "📐"}</span>
+                                <span className="font-bold text-sm text-white">{folder.name}</span>
+                                <span className="text-[11px] text-slate-400">· {folder.subtitle}</span>
                               </div>
-                              <button
-                                onClick={() => removeSavedQuestion(item.id, null)}
-                                className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-rose-950/60 border border-slate-800 hover:border-rose-500/40 text-slate-400 hover:text-rose-200 text-xs shrink-0 transition"
-                              >
-                                Remove
-                              </button>
+                              <span className="text-xs font-mono text-slate-300">
+                                {folder.items.length} saved
+                              </span>
                             </div>
 
-                            <div className="space-y-2">
-                              {opts.map((opt, idx) => {
-                                const isCorrect = idx === item.correct_index;
-                                return (
-                                  <div
-                                    key={idx}
-                                    className={`p-2.5 rounded-xl border text-xs flex items-start gap-2.5 ${
-                                      revealed && isCorrect
-                                        ? "bg-emerald-950/60 border-emerald-500 text-emerald-200"
-                                        : "bg-slate-950/60 border-slate-800 text-slate-300"
-                                    }`}
-                                  >
-                                    <span translate="no" className="w-5 h-5 rounded bg-slate-800 flex items-center justify-center text-[11px] font-bold shrink-0">
-                                      {String.fromCharCode(65 + idx)}
-                                    </span>
-                                    <span className="leading-relaxed">{opt}</span>
-                                  </div>
-                                );
-                              })}
-                            </div>
+                            {folder.items.length === 0 ? (
+                              <div className="bg-slate-900 border border-slate-800 rounded-2xl p-6 text-center text-xs text-slate-400">
+                                No saved questions in "{folder.name}" yet.
+                              </div>
+                            ) : (
+                              <div className="space-y-3">
+                                {folder.items.map((item) => {
+                                  const revealKey = `${folder.folder_id}:${item.id}`;
+                                  const revealed = !!revealedSavedIds[revealKey];
+                                  const opts = getOptionList(item);
+                                  const tipText = item.design_tip || item.tip || "";
+                                  return (
+                                    <div key={revealKey} className="bg-slate-900 border border-slate-800 rounded-2xl p-5 space-y-4 shadow">
+                                      <div className="flex items-start justify-between gap-3">
+                                        <div className="space-y-1 flex-1">
+                                          <div className="flex flex-wrap items-center gap-1.5">
+                                            <span className={`inline-block text-[10px] px-2 py-0.5 rounded-full border font-semibold ${
+                                              folder.kind === "classroom"
+                                                ? "bg-emerald-500/20 text-emerald-300 border-emerald-500/30"
+                                                : "bg-amber-500/20 text-amber-300 border-amber-500/30"
+                                            }`}>
+                                              ★ {folder.name} · {item.id}
+                                            </span>
+                                            {item.subject && (
+                                              <span className="text-[10px] px-2 py-0.5 rounded-full bg-slate-800 text-slate-300">
+                                                {item.subject}
+                                              </span>
+                                            )}
+                                          </div>
+                                          <h3 className="text-sm sm:text-base font-semibold text-white leading-relaxed pt-1">
+                                            {item.stem}
+                                          </h3>
+                                        </div>
+                                        <button
+                                          onClick={() => removeSavedQuestion(item.id, folder.classroom_id, folder.project_id)}
+                                          className="px-2.5 py-1 rounded-lg bg-slate-950 hover:bg-rose-950/60 border border-slate-800 hover:border-rose-500/40 text-slate-400 hover:text-rose-200 text-xs shrink-0 transition"
+                                        >
+                                          Remove
+                                        </button>
+                                      </div>
 
-                            {revealed && tipText && (
-                              <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-200 leading-relaxed">
-                                💡 {tipText}
+                                      <div className="space-y-2">
+                                        {opts.map((opt, idx) => {
+                                          const isCorrect = idx === item.correct_index;
+                                          return (
+                                            <div
+                                              key={idx}
+                                              className={`p-2.5 rounded-xl border text-xs flex items-start gap-2.5 ${
+                                                revealed && isCorrect
+                                                  ? "bg-emerald-950/60 border-emerald-500 text-emerald-200"
+                                                  : "bg-slate-950/60 border-slate-800 text-slate-300"
+                                              }`}
+                                            >
+                                              <span translate="no" className="w-5 h-5 rounded bg-slate-800 flex items-center justify-center text-[11px] font-bold shrink-0">
+                                                {String.fromCharCode(65 + idx)}
+                                              </span>
+                                              <span className="leading-relaxed">{opt}</span>
+                                            </div>
+                                          );
+                                        })}
+                                      </div>
+
+                                      {revealed && tipText && (
+                                        <div className="p-3 rounded-xl bg-slate-950/80 border border-slate-800 text-xs text-slate-200 leading-relaxed">
+                                          💡 {tipText}
+                                        </div>
+                                      )}
+
+                                      <div className="flex justify-end">
+                                        <button
+                                          onClick={() =>
+                                            setRevealedSavedIds((prev) => ({ ...prev, [revealKey]: !prev[revealKey] }))
+                                          }
+                                          className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
+                                        >
+                                          {revealed ? "Hide Answer" : "Show Answer"}
+                                        </button>
+                                      </div>
+                                    </div>
+                                  );
+                                })}
                               </div>
                             )}
-
-                            <div className="flex justify-end">
-                              <button
-                                onClick={() =>
-                                  setRevealedSavedIds((prev) => ({ ...prev, [item.id]: !prev[item.id] }))
-                                }
-                                className="px-3.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-200 text-xs font-medium"
-                              >
-                                {revealed ? "Hide Answer" : "Show Answer"}
-                              </button>
-                            </div>
                           </div>
-                        );
-                      })}
+                        ))}
                     </div>
                   )}
                 </div>

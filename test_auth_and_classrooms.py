@@ -33,12 +33,14 @@ def test_frontend_clean_and_zero_localstorage():
         "Error Rate by Design Phase",
         "published Set #",
         "Published fresh Set #",
+        "Extra Class Practice Project Switcher",
     ):
         assert deleted_label not in html, f"Deleted label still present in UI: {deleted_label}"
     for required_label in (
         "Published successfully!",
         "Extra Class Practice",
         "Target Classroom",
+        "All Folders",
     ):
         assert required_label in html, f"Required UI label missing: {required_label}"
 
@@ -224,13 +226,21 @@ def test_classroom_isolation_uniform_quest_and_analytics():
     assert c_data["classroom_xp"] == 80
     assert c_data["classroom_streak"] == 1
 
-    # Personal XP must remain untouched (still 100, NOT 180!)
-    assert s1_client.get("/api/auth/me").json()["user"]["xp"] == 100
+    # Personal XP stays 100 while cumulative account total_xp sums Personal + Classroom (180)!
+    assert c_data["account_total_xp"] == 180
+    me_after_cls = s1_client.get("/api/auth/me").json()
+    assert me_after_cls["user"]["xp"] == 100
+    assert me_after_cls["user"]["total_xp"] == 180
 
-    # Classroom bookmark stays isolated from Personal bookmarks
+    # Classroom bookmark stays isolated from Personal bookmarks, and folders API groups them cleanly
     assert s1_client.post(f"/api/saved-questions/{cls_qs[0]['id']}?classroom_id={cls_id}").status_code == 200
     assert len(s1_client.get("/api/saved-questions").json()["items"]) == 1
     assert len(s1_client.get(f"/api/saved-questions?classroom_id={cls_id}").json()["items"]) == 1
+    folders_res = s1_client.get("/api/saved-questions/folders")
+    assert folders_res.status_code == 200
+    folders_data = folders_res.json()
+    assert folders_data["total_count"] == 2
+    assert any(f["kind"] == "classroom" and len(f["items"]) == 1 for f in folders_data["folders"])
 
     # Duplicate submission same set/day MUST be blocked (409)
     dup_res = s1_client.post(
@@ -377,6 +387,12 @@ def test_delete_classroom_and_multiple_extra_practice_projects():
     assert p2_after["project_xp"] == 0 and p2_after["project_streak"] == 0
     assert len(s_client.get(f"/api/saved-questions?project_id={proj1_id}").json()["items"]) == 1
     assert len(s_client.get(f"/api/saved-questions?project_id={proj2_id}").json()["items"]) == 0
+    assert sub1["account_total_xp"] >= 100
+
+    folders_multi = s_client.get("/api/saved-questions/folders").json()
+    p1_folder = next(f for f in folders_multi["folders"] if f["project_id"] == proj1_id)
+    p2_folder = next(f for f in folders_multi["folders"] if f["project_id"] == proj2_id)
+    assert len(p1_folder["items"]) == 1 and len(p2_folder["items"]) == 0
 
     # Switch active project & delete proj2
     assert s_client.post(f"/api/projects/{proj1_id}/activate").status_code == 200
