@@ -3,12 +3,76 @@ from sqlalchemy import Column, DateTime, Integer, Text
 from database import Base
 
 
+class User(Base):
+    """Authenticated user account (student or teacher) with server-managed XP & streak."""
+
+    __tablename__ = "users"
+
+    id = Column(Text, primary_key=True, index=True)
+    username = Column(Text, nullable=False, unique=True, index=True)
+    display_name = Column(Text, nullable=False)
+    role = Column(Text, nullable=False, default="student")  # 'student' | 'teacher'
+    password_hash = Column(Text, nullable=False)
+    xp = Column(Integer, nullable=False, default=0)
+    streak_count = Column(Integer, nullable=False, default=0)
+    last_completed_date = Column(Text, nullable=True)  # YYYY-MM-DD (Taipei/server date)
+    active_project_id = Column(Text, nullable=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class UserSession(Base):
+    """Server-side opaque session tokens hashed with SHA-256 (HttpOnly cookie)."""
+
+    __tablename__ = "user_sessions"
+
+    token_hash = Column(Text, primary_key=True)
+    user_id = Column(Text, nullable=False, index=True)
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class SavedQuestion(Base):
+    """Per-user bookmarked questions stored centrally in the cloud database."""
+
+    __tablename__ = "saved_questions"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    user_id = Column(Text, nullable=False, index=True)
+    question_id = Column(Text, nullable=False, index=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class Classroom(Base):
+    """Studio classroom managed by a teacher with a unique 6-character invite code."""
+
+    __tablename__ = "classrooms"
+
+    id = Column(Text, primary_key=True, index=True)
+    name = Column(Text, nullable=False)
+    description = Column(Text, nullable=True)
+    join_code = Column(Text, nullable=False, unique=True, index=True)
+    teacher_id = Column(Text, nullable=False, index=True)
+    created_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
+class ClassroomMember(Base):
+    """Student membership mapping between users and classrooms."""
+
+    __tablename__ = "classroom_members"
+
+    id = Column(Integer, primary_key=True, autoincrement=True)
+    classroom_id = Column(Text, nullable=False, index=True)
+    user_id = Column(Text, nullable=False, index=True)
+    joined_at = Column(DateTime, default=lambda: datetime.now(timezone.utc))
+
+
 class Project(Base):
-    """Architecture studio project with jurisdiction, typology, dynamic week progress, and feature flags."""
+    """Architecture studio project with owner, jurisdiction, typology, dynamic week progress, and flags."""
 
     __tablename__ = "projects"
 
     id = Column(Text, primary_key=True, index=True)
+    owner_id = Column(Text, nullable=True, index=True)
     title = Column(Text, nullable=False)
     country = Column(Text, nullable=False, default="TW")
     typology_primary = Column(Text, nullable=False)

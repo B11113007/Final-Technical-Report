@@ -117,3 +117,47 @@ class ProjectOut(ProjectProfileBase):
     effective_week: int
     phase: str
     feature_flags: List[str]
+
+
+class RegisterRequest(BaseModel):
+    """Account registration payload supporting Student and Teacher roles."""
+
+    username: str = Field(..., min_length=3, max_length=80)
+    password: str = Field(..., min_length=4, max_length=128)
+    display_name: str = Field(..., min_length=1, max_length=60)
+    role: str = Field("student", pattern="^(student|teacher)$")
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _clean_username(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class LoginRequest(BaseModel):
+    """Username/email + password login payload."""
+
+    username: str = Field(..., min_length=1)
+    password: str = Field(..., min_length=1)
+
+    @field_validator("username", mode="before")
+    @classmethod
+    def _clean_login_user(cls, v: str) -> str:
+        return v.strip().lower()
+
+
+class ClassroomCreateRequest(BaseModel):
+    """Instructor payload to create a new studio classroom."""
+
+    name: str = Field(..., min_length=2, max_length=80)
+    description: Optional[str] = Field(None, max_length=200)
+
+
+class ClassroomJoinRequest(BaseModel):
+    """Student payload to join an existing classroom via invite code."""
+
+    join_code: str = Field(..., min_length=4, max_length=12)
+
+    @field_validator("join_code", mode="before")
+    @classmethod
+    def _clean_code(cls, v: str) -> str:
+        return v.strip().upper()

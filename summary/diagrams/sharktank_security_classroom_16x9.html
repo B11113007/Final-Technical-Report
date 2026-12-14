@@ -1,0 +1,321 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>StudioQuest — Shark Tank Pitch: Cloud Security &amp; Classroom Flywheel (16:9)</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: "Inter", "Segoe UI", system-ui, -apple-system, sans-serif;
+      background: #0b1120;
+      color: #e2e8f0;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      padding: 20px;
+      gap: 16px;
+    }
+    .toolbar {
+      width: 100%;
+      max-width: 1280px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: #111827;
+      border: 1px solid #1f2937;
+      border-radius: 14px;
+      padding: 12px 18px;
+    }
+    .toolbar-info h1 {
+      font-size: 15px;
+      font-weight: 700;
+      color: #f8fafc;
+    }
+    .toolbar-info p {
+      font-size: 12px;
+      color: #94a3b8;
+      margin-top: 2px;
+    }
+    .toolbar-actions {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button {
+      border: 1px solid #334155;
+      background: #1e293b;
+      color: #f1f5f9;
+      padding: 8px 14px;
+      border-radius: 10px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: all 0.15s ease;
+    }
+    button:hover { background: #334155; }
+    button.primary {
+      background: #4f46e5;
+      border-color: #6366f1;
+      color: #ffffff;
+    }
+    button.primary:hover { background: #4338ca; }
+    button.accent {
+      background: #059669;
+      border-color: #10b981;
+      color: #ffffff;
+    }
+    button.accent:hover { background: #047857; }
+    .stage {
+      width: 100%;
+      max-width: 1280px;
+      aspect-ratio: 16 / 9;
+      border-radius: 16px;
+      overflow: hidden;
+      border: 1px solid #1e293b;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45);
+    }
+    .stage svg {
+      width: 100%;
+      height: 100%;
+      display: block;
+    }
+  </style>
+</head>
+<body>
+  <div class="toolbar">
+    <div class="toolbar-info">
+      <h1>StudioQuest — Shark Tank Pitch: Tamper-Proof Security &amp; Classroom Flywheel (16:9)</h1>
+      <p>Switch between Light Slide and Dark Slide themes, then export HD PNG (3200×1800) or vector SVG for your final pitch deck.</p>
+    </div>
+    <div class="toolbar-actions">
+      <button id="btn-theme" type="button" onclick="toggleTheme()">Switch to Dark Slide Theme</button>
+      <button class="primary" type="button" onclick="downloadSVG()">Download Vector (.svg)</button>
+      <button class="accent" type="button" onclick="downloadPNG()">Download HD PNG (3200×1800)</button>
+    </div>
+  </div>
+
+  <div class="stage">
+    <svg id="pitch-svg" viewBox="0 0 1600 900" xmlns="http://www.w3.org/2000/svg" font-family="Inter, Segoe UI, system-ui, -apple-system, sans-serif">
+      <style id="svg-theme-style"></style>
+      <defs>
+        <marker id="arrow-end" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="arrow-head" />
+        </marker>
+        <marker id="arrow-sec" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="7" markerHeight="7" orient="auto">
+          <path d="M 1 1.5 L 9 5 L 1 8.5 z" class="arrow-head-sec" />
+        </marker>
+      </defs>
+
+      <!-- Canvas Background -->
+      <rect width="1600" height="900" class="bg-canvas" />
+
+      <!-- Header -->
+      <text x="50" y="52" font-size="28" font-weight="800" class="txt-title">Why StudioQuest Wins: Zero-Trust Cloud &amp; Classroom Flywheel</text>
+      <text x="1550" y="52" font-size="15.5" font-weight="600" text-anchor="end" class="txt-subtitle">Tamper-Proof Security + Live Studio Retention</text>
+
+      <!-- ================= LEFT PILLAR: TAMPER-PROOF CLOUD SECURITY ================= -->
+      <rect x="50" y="96" width="730" height="668" rx="20" class="pillar-sec" stroke-width="2" />
+      <text x="84" y="132" font-size="12.5" font-weight="800" letter-spacing="1.2" class="txt-sec-tag">PILLAR 1 · UNHACKABLE &amp; CROSS-DEVICE</text>
+      <text x="84" y="166" font-size="24" font-weight="800" class="txt-primary">Tamper-Proof Cloud Architecture</text>
+      <text x="84" y="194" font-size="14" class="txt-muted">Ready for public student launch — zero DevTools cheating, zero lost streaks.</text>
+
+      <!-- Before Box (Weakness Solved) -->
+      <rect x="84" y="220" width="662" height="144" rx="14" class="box-before" stroke-dasharray="6 4" stroke-width="1.8" />
+      <text x="108" y="250" font-size="12.5" font-weight="800" letter-spacing="0.8" class="txt-before">✕ WHY NOT LOCAL BROWSER STORAGE?</text>
+      <text x="108" y="282" font-size="14.5" class="txt-muted">• Any user can edit localStorage via Chrome DevTools (F12) to fake XP</text>
+      <text x="108" y="310" font-size="14.5" class="txt-muted">• Progress is trapped on a single browser — lost when switching devices</text>
+      <text x="108" y="338" font-size="14.5" class="txt-muted">• Frontend-only role toggles let anyone enter the teacher screen</text>
+
+      <!-- Upgrade Arrow -->
+      <line x1="415" y1="364" x2="415" y2="414" class="line-sec" stroke-width="2.5" marker-end="url(#arrow-sec)" />
+      <rect x="295" y="375" width="240" height="28" rx="14" class="pill-sec" stroke-width="1.5" />
+      <text x="415" y="394" font-size="12.5" font-weight="700" text-anchor="middle" class="txt-sec-pill">Replaced with Zero-Trust Cloud</text>
+
+      <!-- After Box (Security Moat) -->
+      <rect x="84" y="420" width="662" height="314" rx="16" class="box-after" stroke-width="2" />
+      <text x="108" y="452" font-size="12.5" font-weight="800" letter-spacing="0.8" class="txt-after">✓ STUDIOQUEST SECURITY &amp; PERSISTENCE MOAT</text>
+
+      <!-- 4 Feature Rows -->
+      <rect x="108" y="472" width="614" height="52" rx="10" class="row-card" stroke-width="1.2" />
+      <text x="128" y="503" font-size="14.5" font-weight="700" class="txt-after">Zero localStorage</text>
+      <text x="306" y="503" font-size="14" class="txt-muted">HttpOnly Session Cookie blocks JS tampering &amp; XSS</text>
+
+      <rect x="108" y="534" width="614" height="52" rx="10" class="row-card" stroke-width="1.2" />
+      <text x="128" y="565" font-size="14.5" font-weight="700" class="txt-after">Server-Graded XP</text>
+      <text x="306" y="565" font-size="14" class="txt-muted">Answers graded on FastAPI · max +1 Streak / day</text>
+
+      <rect x="108" y="596" width="614" height="52" rx="10" class="row-card" stroke-width="1.2" />
+      <text x="128" y="627" font-size="14.5" font-weight="700" class="txt-after">Role-Based Access</text>
+      <text x="306" y="627" font-size="14" class="txt-muted">Student vs. Teacher enforced via API 403 guards</text>
+
+      <rect x="108" y="658" width="614" height="52" rx="10" class="row-card" stroke-width="1.2" />
+      <text x="128" y="689" font-size="14.5" font-weight="700" class="txt-after">Cloud PostgreSQL</text>
+      <text x="306" y="689" font-size="14" class="txt-muted">Accounts, bookmarks &amp; history sync across devices</text>
+
+      <!-- ================= RIGHT PILLAR: CLASSROOM ENGAGEMENT FLYWHEEL ================= -->
+      <rect x="820" y="96" width="730" height="668" rx="20" class="pillar-growth" stroke-width="2" />
+      <text x="854" y="132" font-size="12.5" font-weight="800" letter-spacing="1.2" class="txt-growth-tag">PILLAR 2 · VIRAL RETENTION &amp; CLASSROOM VALUE</text>
+      <text x="854" y="166" font-size="24" font-weight="800" class="txt-primary">The Studio Classroom Flywheel</text>
+      <text x="854" y="194" font-size="14" class="txt-muted">Turns solo exam study into a shared, competitive studio routine.</text>
+
+      <!-- Step 1 -->
+      <rect x="854" y="222" width="662" height="142" rx="16" class="step-amber" stroke-width="2" />
+      <text x="878" y="252" font-size="12" font-weight="800" letter-spacing="0.8" class="txt-amber">1. INSTRUCTOR ONBOARDS CLASS IN 5 SECONDS</text>
+      <text x="878" y="284" font-size="19" font-weight="700" class="txt-primary">1-Click Class Creation + 6-Char Invite Code (ARCH26)</text>
+      <text x="878" y="314" font-size="14.5" class="txt-muted">Teachers create a cohort &amp; share one short code in studio critique.</text>
+      <text x="878" y="340" font-size="14.5" class="txt-muted">No spreadsheets, no manual student CSV imports.</text>
+
+      <line x1="1185" y1="364" x2="1185" y2="402" class="line-online" stroke-width="2.5" marker-end="url(#arrow-end)" />
+
+      <!-- Step 2 -->
+      <rect x="854" y="408" width="662" height="142" rx="16" class="step-blue" stroke-width="2" />
+      <text x="878" y="438" font-size="12" font-weight="800" letter-spacing="0.8" class="txt-blue">2. STUDENTS BUILD DAILY HABITS TOGETHER</text>
+      <text x="878" y="470" font-size="19" font-weight="700" class="txt-primary">Live Class Streak 🔥 &amp; XP Leaderboard</text>
+      <text x="878" y="500" font-size="14.5" class="txt-muted">Students join with the code &amp; see peers' live verified streaks &amp; ranks.</text>
+      <text x="878" y="526" font-size="14.5" class="txt-muted">Friendly peer competition drives daily 5-minute exam practice.</text>
+
+      <line x1="1185" y1="550" x2="1185" y2="588" class="line-online" stroke-width="2.5" marker-end="url(#arrow-end)" />
+
+      <!-- Step 3 -->
+      <rect x="854" y="594" width="662" height="140" rx="16" class="step-indigo" stroke-width="2" />
+      <text x="878" y="624" font-size="12" font-weight="800" letter-spacing="0.8" class="txt-indigo">3. TEACHERS PINPOINT EXACT CLASS BLINDSPOTS</text>
+      <text x="878" y="656" font-size="19" font-weight="700" class="txt-primary">Real-Time Mistake Radar Before Desk Crits</text>
+      <text x="878" y="686" font-size="14.5" class="txt-muted">Live SQL analytics reveal top-missed code items &amp; weak design phases,</text>
+      <text x="878" y="712" font-size="14.5" class="txt-muted">turning class errors directly into high-impact studio teaching moments.</text>
+
+      <!-- ================= BOTTOM PROOF BANNER ================= -->
+      <rect x="50" y="790" width="1500" height="72" rx="16" class="banner-bottom" stroke-width="2" />
+      <text x="300" y="832" font-size="16" font-weight="800" text-anchor="middle" class="txt-primary">650 Official MOEX Questions Ready</text>
+      <line x1="550" y1="806" x2="550" y2="846" class="banner-sep" stroke-width="1.5" />
+      <text x="800" y="832" font-size="16" font-weight="800" text-anchor="middle" class="txt-after">Zero localStorage · Server-Verified Scores</text>
+      <line x1="1050" y1="806" x2="1050" y2="846" class="banner-sep" stroke-width="1.5" />
+      <text x="1300" y="832" font-size="16" font-weight="800" text-anchor="middle" class="txt-indigo">$0 Runtime AI Cost · Live Cloud DB</text>
+    </svg>
+  </div>
+
+  <script>
+    const THEMES = {
+      dark: `
+        .bg-canvas { fill: #0f172a; }
+        .txt-title { fill: #f8fafc; }
+        .txt-subtitle { fill: #94a3b8; }
+        .pillar-sec { fill: #064e3b; fill-opacity: 0.18; stroke: #10b981; }
+        .pillar-growth { fill: #1e1b4b; fill-opacity: 0.25; stroke: #6366f1; }
+        .txt-sec-tag { fill: #34d399; }
+        .txt-growth-tag { fill: #a5b4fc; }
+        .box-before { fill: #4c0519; fill-opacity: 0.45; stroke: #f43f5e; }
+        .txt-before { fill: #fda4af; }
+        .box-after { fill: #0f172a; stroke: #10b981; }
+        .txt-after { fill: #34d399; }
+        .row-card { fill: #1e293b; stroke: #334155; }
+        .pill-sec { fill: #064e3b; stroke: #34d399; }
+        .txt-sec-pill { fill: #a7f3d0; }
+        .line-sec { stroke: #34d399; }
+        .arrow-head-sec { fill: #34d399; }
+        .step-amber { fill: #1e293b; stroke: #f59e0b; }
+        .step-blue { fill: #1e293b; stroke: #38bdf8; }
+        .step-indigo { fill: #1e293b; stroke: #818cf8; }
+        .txt-amber { fill: #fbbf24; }
+        .txt-blue { fill: #38bdf8; }
+        .txt-indigo { fill: #a5b4fc; }
+        .line-online { stroke: #94a3b8; }
+        .arrow-head { fill: #94a3b8; }
+        .banner-bottom { fill: #1e293b; stroke: #334155; }
+        .banner-sep { stroke: #475569; }
+        .txt-primary { fill: #f8fafc; }
+        .txt-muted { fill: #cbd5e1; }
+      `,
+      light: `
+        .bg-canvas { fill: #ffffff; }
+        .txt-title { fill: #0f172a; }
+        .txt-subtitle { fill: #475569; }
+        .pillar-sec { fill: #ecfdf5; stroke: #10b981; }
+        .pillar-growth { fill: #f8fafc; stroke: #818cf8; }
+        .txt-sec-tag { fill: #047857; }
+        .txt-growth-tag { fill: #4338ca; }
+        .box-before { fill: #fff1f2; stroke: #e11d48; }
+        .txt-before { fill: #be123c; }
+        .box-after { fill: #ffffff; stroke: #059669; }
+        .txt-after { fill: #047857; }
+        .row-card { fill: #f0fdf4; stroke: #a7f3d0; }
+        .pill-sec { fill: #ecfdf5; stroke: #059669; }
+        .txt-sec-pill { fill: #065f46; }
+        .line-sec { stroke: #059669; }
+        .arrow-head-sec { fill: #059669; }
+        .step-amber { fill: #fffbeb; stroke: #d97706; }
+        .step-blue { fill: #f0f9ff; stroke: #0284c7; }
+        .step-indigo { fill: #eef2ff; stroke: #4f46e5; }
+        .txt-amber { fill: #b45309; }
+        .txt-blue { fill: #0369a1; }
+        .txt-indigo { fill: #4338ca; }
+        .line-online { stroke: #475569; }
+        .arrow-head { fill: #475569; }
+        .banner-bottom { fill: #f1f5f9; stroke: #cbd5e1; }
+        .banner-sep { stroke: #cbd5e1; }
+        .txt-primary { fill: #0f172a; }
+        .txt-muted { fill: #475569; }
+      `
+    };
+
+    let currentTheme = "light";
+
+    function applyTheme(mode) {
+      currentTheme = mode;
+      document.getElementById("svg-theme-style").textContent = THEMES[mode];
+      document.getElementById("btn-theme").textContent =
+        mode === "light" ? "Switch to Dark Slide Theme" : "Switch to Light Slide Theme";
+    }
+
+    function toggleTheme() {
+      applyTheme(currentTheme === "light" ? "dark" : "light");
+    }
+
+    function getSerializedSVG() {
+      const svg = document.getElementById("pitch-svg");
+      const serializer = new XMLSerializer();
+      return serializer.serializeToString(svg);
+    }
+
+    function downloadSVG() {
+      const svgData = getSerializedSVG();
+      const blob = new Blob([svgData], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `StudioQuest_SharkTank_Security_Classroom_16x9_${currentTheme}.svg`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+
+    function downloadPNG() {
+      const svgData = getSerializedSVG();
+      const svgBlob = new Blob([svgData], { type: "image/svg+xml;charset=utf-8" });
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+      img.onload = () => {
+        const canvas = document.createElement("canvas");
+        canvas.width = 3200;
+        canvas.height = 1800;
+        const ctx = canvas.getContext("2d");
+        ctx.drawImage(img, 0, 0, 3200, 1800);
+        URL.revokeObjectURL(url);
+        canvas.toBlob((pngBlob) => {
+          const pngUrl = URL.createObjectURL(pngBlob);
+          const a = document.createElement("a");
+          a.href = pngUrl;
+          a.download = `StudioQuest_SharkTank_Security_Classroom_16x9_${currentTheme}.png`;
+          a.click();
+          URL.revokeObjectURL(pngUrl);
+        }, "image/png");
+      };
+      img.src = url;
+    }
+
+    applyTheme("light");
+  </script>
+</body>
+</html>
